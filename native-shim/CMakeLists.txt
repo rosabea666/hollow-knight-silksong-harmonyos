@@ -10,7 +10,7 @@ add_library(b SHARED
     bionic_compat/vfs_pack_redirect.c
 )
 set_target_properties(b PROPERTIES OUTPUT_NAME "b")
-target_link_libraries(b PRIVATE hilog_ndk.z)
+target_link_libraries(b PRIVATE hilog_ndk.z deviceinfo_ndk.z)
 
 # 2. libohand.so: Android NDK (ANativeWindow/ALooper/MediaNDK) + Vulkan WSI bridge
 add_library(ohand SHARED
@@ -44,6 +44,7 @@ target_link_libraries(ohos_bridge PRIVATE
     native_window
     ohgame_controller.z
     ohinput
+    deviceinfo_ndk.z
     hilog_ndk.z
 )
 

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using AssetsTools.NET;
 
 namespace AssetTranscoder;
 
@@ -84,6 +85,14 @@ internal static class Program
         string unityVer = opts.GetValueOrDefault("unity-version", "6000.0.61f1");
         string astcBlock = opts.GetValueOrDefault("astc-block", "4x4");
         string astcQuality = opts.GetValueOrDefault("astc-quality", "medium");
+        string bundleCompStr = opts.GetValueOrDefault("bundle-compression", "lz4").Trim().ToLowerInvariant();
+        AssetBundleCompressionType bundleComp = bundleCompStr switch
+        {
+            "lz4" => AssetBundleCompressionType.LZ4,
+            "lzma" => AssetBundleCompressionType.LZMA,
+            "none" => AssetBundleCompressionType.None,
+            _ => throw new ArgumentException($"Unsupported --bundle-compression '{bundleCompStr}' (expected lz4, none, lzma)"),
+        };
         opts.TryGetValue("astc-overrides", out string? overridesPath);
         int workers = opts.TryGetValue("workers", out var ws) && int.TryParse(ws, out int parsedW) && parsedW > 0
             ? parsedW
@@ -96,7 +105,7 @@ internal static class Program
         string overridesSig = !string.IsNullOrEmpty(overridesPath) && File.Exists(overridesPath)
             ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(overridesPath)))
             : "none";
-        string pipelineSig = $"v1|u={unityVer}|blk={astcBlock}|q={astcQuality}|ov={overridesSig}";
+        string pipelineSig = $"v2|u={unityVer}|blk={astcBlock}|q={astcQuality}|cmp={bundleCompStr}|ov={overridesSig}";
 
         string bundleStampDir = Path.Combine(cacheDir, "bundles");
         Directory.CreateDirectory(bundleStampDir);
@@ -108,7 +117,7 @@ internal static class Program
         if (bundles.Length == 0)
             throw new InvalidOperationException($"No .bundle files found under {aaSrc}");
 
-        Console.WriteLine($"[AssetTranscoder] Processing {bundles.Length} bundle(s) -> {aaDst} (block={astcBlock}, quality={astcQuality}, workers={workers})");
+        Console.WriteLine($"[AssetTranscoder] Processing {bundles.Length} bundle(s) -> {aaDst} (block={astcBlock}, quality={astcQuality}, comp={bundleCompStr}, workers={workers})");
 
         int done = 0, skipped = 0, failed = 0;
         long totalShaders = 0, totalTextures = 0, totalRes = 0;
@@ -134,7 +143,7 @@ internal static class Program
             {
                 try
                 {
-                    var stats = AssetSurgery.ProcessBundleFile(srcBundle, dstBundle, unityVer, codec);
+                    var stats = AssetSurgery.ProcessBundleFile(srcBundle, dstBundle, unityVer, codec, bundleComp);
                     Interlocked.Add(ref totalShaders, stats.ShadersStripped);
                     Interlocked.Add(ref totalTextures, stats.TexturesTranscoded);
                     Interlocked.Add(ref totalRes, stats.ResFilesRebuilt);

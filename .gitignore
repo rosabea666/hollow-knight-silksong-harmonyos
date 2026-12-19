@@ -76,6 +76,8 @@ ohos-shell/**/resources/rawfile/*
 ohos-shell/**/libs/
 
 # User-dropped local mods (keep directory scaffolding & docs tracked)
+mods/bepinex/*
+!mods/bepinex/.gitkeep
 mods/csharp/*
 !mods/csharp/.gitkeep
 mods/assets/*

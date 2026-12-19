@@ -188,7 +188,7 @@ def write_hsp_module_files(mod_dir: Path, mod_name: str, pack_index: int) -> Non
             "name": mod_name,
             "type": "shared",
             "description": "$string:shared_desc",
-            "deviceTypes": ["2in1", "tablet"],
+            "deviceTypes": ["phone", "tablet", "2in1"],
             "deliveryWithInstall": True,
             "pages": "$profile:main_pages",
         }

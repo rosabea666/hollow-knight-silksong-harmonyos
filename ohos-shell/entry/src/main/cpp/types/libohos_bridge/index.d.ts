@@ -8,5 +8,6 @@ export const setWindowFocused: (focused: boolean) => void;
 export const setPointerVisible: (visible: boolean) => void;
 export const setFpsCap: (fps: number) => void;
 export const registerOverlayToggleCallback: (cb: () => void) => void;
+export const registerQuitCallback: (cb: () => void) => void;
 export const getStatusSummary: () => string;
 export const getStatusJson: () => string;

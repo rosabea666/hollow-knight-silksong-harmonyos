@@ -94,7 +94,8 @@ internal static class AssetSurgery
         string inputPath,
         string outputPath,
         string unityVersion,
-        AstcCodec codec)
+        AstcCodec codec,
+        AssetBundleCompressionType bundleCompression = AssetBundleCompressionType.LZ4)
     {
         var manager = new AssetsManager();
         manager.LoadClassPackage(ClassDataPath);
@@ -287,12 +288,42 @@ internal static class AssetSurgery
 
             Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
             string tmpPath = outputPath + ".tmp";
-            using (var fs = File.Create(tmpPath))
-            using (var writer = new AssetsFileWriter(fs))
+            if (bundleCompression == AssetBundleCompressionType.None)
             {
-                bundle.file.Write(writer);
+                using (var fs = File.Create(tmpPath))
+                using (var writer = new AssetsFileWriter(fs))
+                {
+                    bundle.file.Write(writer);
+                }
+                manager.UnloadAll();
             }
-            manager.UnloadAll();
+            else
+            {
+                string rawTmpPath = outputPath + ".raw.tmp";
+                try
+                {
+                    using (var rawFs = File.Create(rawTmpPath))
+                    using (var rawWriter = new AssetsFileWriter(rawFs))
+                    {
+                        bundle.file.Write(rawWriter);
+                    }
+                    manager.UnloadAll();
+
+                    using (var readFs = File.OpenRead(rawTmpPath))
+                    using (var reader = new AssetsFileReader(readFs))
+                    using (var outFs = File.Create(tmpPath))
+                    using (var packedWriter = new AssetsFileWriter(outFs))
+                    {
+                        var rawBundle = new AssetBundleFile();
+                        rawBundle.Read(reader);
+                        rawBundle.Pack(packedWriter, bundleCompression, blockDirAtEnd: true);
+                    }
+                }
+                finally
+                {
+                    if (File.Exists(rawTmpPath)) File.Delete(rawTmpPath);
+                }
+            }
             if (File.Exists(outputPath)) File.Delete(outputPath);
             File.Move(tmpPath, outputPath);
             return new TranscodeStats(shadersStripped, shadersSkipped, texturesTranscoded, resRebuilt);

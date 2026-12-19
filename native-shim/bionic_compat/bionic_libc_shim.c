@@ -33,6 +33,7 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include <deviceinfo.h>
 #include <hilog/log.h>
 
 #define SHIM_EXPORT __attribute__((visibility("default")))
@@ -198,24 +199,39 @@ typedef struct {
     const char* val;
 } fake_prop_t;
 
-static const fake_prop_t kFakeProps[] = {
+static const char* safe_device_str(const char* v, const char* fallback) {
+    return (v && v[0] != '\0') ? v : fallback;
+}
+
+static fake_prop_t gFakeProps[] = {
     {"ro.build.version.sdk", "33"},
     {"ro.build.version.release", "13"},
-    {"ro.product.model", "MatePad Edge"},
+    {"ro.product.model", "HarmonyOS Device"},
     {"ro.product.manufacturer", "HUAWEI"},
     {"ro.product.brand", "HUAWEI"},
     {"ro.hardware", "kirin"},
     {"ro.product.cpu.abi", "arm64-v8a"},
     {"ro.product.cpu.abilist", "arm64-v8a"},
-    {"ro.build.characteristics", "tablet"},
+    {"ro.build.characteristics", "default"},
     {NULL, NULL},
 };
 
+static pthread_once_t gPropsInitOnce = PTHREAD_ONCE_INIT;
+
+static void init_device_props(void) {
+    gFakeProps[2].val = safe_device_str(OH_GetMarketName(),
+                        safe_device_str(OH_GetProductModel(), "HarmonyOS Device"));
+    gFakeProps[3].val = safe_device_str(OH_GetManufacture(), "HUAWEI");
+    gFakeProps[4].val = safe_device_str(OH_GetBrand(), "HUAWEI");
+    gFakeProps[8].val = safe_device_str(OH_GetDeviceType(), "default");
+}
+
 SHIM_EXPORT const void* __system_property_find(const char* name) {
     if (!name) return NULL;
-    for (int i = 0; kFakeProps[i].key != NULL; ++i) {
-        if (strcmp(name, kFakeProps[i].key) == 0) {
-            return &kFakeProps[i];
+    pthread_once(&gPropsInitOnce, init_device_props);
+    for (int i = 0; gFakeProps[i].key != NULL; ++i) {
+        if (strcmp(name, gFakeProps[i].key) == 0) {
+            return &gFakeProps[i];
         }
     }
     return NULL;

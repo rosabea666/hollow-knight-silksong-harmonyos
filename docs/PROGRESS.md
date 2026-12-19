@@ -174,3 +174,21 @@
 | 5.2 稳定粘性 HSP 分包与脏包部署 | `builder/stage_hsp_packs.py`、`scripts/deploy_hdc.py` | ✅ 本地实测通过 | 新增 `build/hsp_pack_assignment.json` 粘性分包策略（实测 `sticky pinned=2227, newly_placed=0, dirtyPacks=NONE`），游戏更新时配合 `deploy_hdc.py --dirty-hsp` 仅推送实际变动的 HSP。 |
 | 5.3 开源辅助工具自动准备与体检增强 | `builder/setup_tools.py`、`builder/build.py`（`--setup-tools` / `--fetch-depot`）、`scripts/check_env.py` | ✅ 本地实测通过 | 支持自动从 GitHub Release 拉取 `astcenc` 与 `DepotDownloader`，`build.py` 一键衔接 `fetch_depot.py`；`check_env.py` 新增 `astcenc`、`DepotDownloader`、`signing.local.json5` 与 `icon.local.png` 检查项。 |
 | 5.4 中文傻瓜构建/签名/Mod/更新文档 | `README.md`、`docs/MODS_AND_UPDATES.md` | ✅ 完成 + Clean-Room 审计通过 | 配齐 6 步零基础中文构建与 DevEco 自动签名教程、双轨 Mod 规范与版本升级指南；全仓库 `git status --untracked-files=all` 审计 **0 违规文件**。 |
+
+---
+
+## Phase 6：全流程播片/退出/存档覆盖修复、手机/平板/2in1 全形态与强制横屏、N 网 BepInEx 静态织入及 LZ4 体积减半 65%
+
+- **执行日期**：2026-12-19
+- **状态**：**全部完成 ✅（MatePad Edge 平板 + Huawei Mate 60 Pro 手机双端真机验收通过）**。
+
+### 交付物清单与验证状态
+
+| 任务 | 产出物 | 验证状态 | 关键实测结论 |
+| :--- | :--- | :--- | :--- |
+| 6.1 非开场过场动画修复 | `native-shim/bionic_compat/ohos_media_bridge.cpp` | ✅ **真机验证通过** | 修复 `AMediaCodec_flush()` 后未重新调用 `OH_VideoDecoder_Start()` / `OH_AudioCodec_Start()` 导致 `CinematicPlayer`（钟兽旅行及剧情播片）卡在 `Flushed` 子态不渲染的根因，并修复 `SEEK_MODE_PREVIOUS_SYNC` 回退与 `color-range`/`crop-*` 字段。 |
+| 6.2 主菜单「退出游戏」修复 | `android_jni_host.{h,cpp}`、`ohos_bridge.cpp`、`Index.ets` | ✅ **真机验证通过** | 打通 `unity_host::set_quit_cb` → `ohosBridge.registerQuitCallback` → `ctx.terminateSelf()`，主菜单点击「退出游戏 → 是」立即干净关闭进程，不再卡死。 |
+| 6.3 已有存档直接覆盖替换 | `SaveManager.ets`、`Index.ets`、`patches/src/HarmonyOverlaySync.cs` | ✅ **真机验证通过** | 导入时自动快照并清理同槽位旧 `userX_*.dat`/`Restore_PointsX/`，通过 `save-reload.token` 触发游戏内清空 `SaveSlotButton` 预加载缓存并即时刷新；新增单槽位清空按钮与直接退出按钮。 |
+| 6.4 全形态兼容（手机/平板/2in1）与强制横屏 | `module.json5`（entry + assets_pack_1..6）、`stage_hsp_packs.py`、`native-shim/`（`<deviceinfo.h>`）、`GameAbility.ets`、`Index.ets` | ✅ **MatePad Edge + Mate 60 Pro 双机验证通过** | 放开 `phone`/`tablet`/`2in1`，接入 `<deviceinfo.h>` 动态上报真实机型；新增三指轻点呼出面板；`module.json5` 配置 `"orientation": "auto_rotation_landscape"` 并在 `GameAbility` 对 `phone`/`tablet` 强制横屏锁定防竖屏变形。 |
+| 6.5 上游 `bepinex-shim` + `mod-weaver` 接入与面板展示/开关 | `builder/bepinex_shim/`、`builder/mod_weaver/`（补齐 `ref __instance` 与值类型实例织入）、`builder/check_bepinex_mods.py`、`compile_patches.py`、`build_il2cpp.py`、`build.py`、`ModManager.ets`、`Index.ets` | ✅ **真机验证通过** | 接入 5 秒预检 + 构建期静态织入；实测 3 个真实 N 网 BepInEx 插件 `AlwaysCompass.dll`（2 补丁）、`AlwaysMagnet.dll`（1 补丁）、`BonfireTeleport.dll`（3 补丁）全部 `Ok` 并在实机生效；F10 面板展示所有已编入 Mod 并支持通过 `bepinex/disabled-assemblies.txt` 免重编实时开关。 |
+| 6.6 UnityFS LZ4 体积精简（-65%）与自动工具/傻瓜文档 | `AssetSurgery.cs`、`AssetTranscoder/Program.cs`、`build.py`（`--bundle-compression` / `--astc-block`）、`setup_tools.py`（`--init-env`）、`docs/BEGINNER_GUIDE_ZH.md`、`README.md`、`docs/MODS_AND_UPDATES.md` | ✅ **全量构建验证通过** | 2,226 个 `.bundle` 启用 Unity 原生分块 `LZ4`（零画质损失），6 个 HSP 由 `9.08 GiB` 直降至 **`2.92 GiB`**，7 包合计 **`3.18 GiB`**，鸿蒙端总占用由 `~19.9 GB` 压降至 **`~7 GB`**；补齐 `--init-env` 自动探测生成 `.env` 与完整中文傻瓜教程。 |

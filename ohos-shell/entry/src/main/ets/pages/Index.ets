@@ -10,6 +10,7 @@ import {
   listSnapshots,
   exportSlotDat,
   importSlotDat,
+  deleteSaveSlot,
   exportFullBackupZip,
   importFullBackup,
   restoreSnapshot,
@@ -18,7 +19,10 @@ import {
 } from '../utils/SaveManager';
 import {
   ModItem,
+  CompiledModItem,
   loadModsConfig,
+  loadCompiledMods,
+  setCompiledBepInExEnabled,
   importModPackage,
   setModEnabled,
   moveModPriority,
@@ -80,9 +84,11 @@ struct Index {
   @State saveSlots: Array<SaveSlotInfo> = [];
   @State snapshots: Array<SnapshotInfo> = [];
   @State saveMessage: string = '';
+  @State savesDirty: boolean = false;
   @State saveBusy: boolean = false;
 
   // Mod manager state
+  @State compiledMods: Array<CompiledModItem> = [];
   @State mods: Array<ModItem> = [];
   @State modMessage: string = '';
   @State modsDirty: boolean = false;
@@ -101,6 +107,9 @@ struct Index {
     ohosBridge.setFpsCap(this.fpsCap);
     ohosBridge.registerOverlayToggleCallback(() => {
       this.toggleOverlay();
+    });
+    ohosBridge.registerQuitCallback(() => {
+      this.exitToRestart();
     });
     const win = this.getMainWindowSync();
     if (win) {
@@ -146,6 +155,15 @@ struct Index {
     return ctx ? ctx.filesDir : '';
   }
 
+  private getResourceDir(): string {
+    const stored = AppStorage.get<string>('resourceDir');
+    if (stored && stored.length > 0) {
+      return stored;
+    }
+    const ctx = this.getHostContext();
+    return ctx ? ctx.resourceDir : '';
+  }
+
   private getMainWindowSync(): window.Window | undefined {
     return AppStorage.get<window.Window>('mainWindow');
   }
@@ -186,8 +204,17 @@ struct Index {
         `${info.fps} FPS`,
         this.t(`手柄 ${info.pads}`, `Pads: ${info.pads}`),
       ];
+      if (this.compiledMods.length > 0) {
+        let enabledCnt = 0;
+        for (let i = 0; i < this.compiledMods.length; i++) {
+          if (this.compiledMods[i].enabled) {
+            enabledCnt++;
+          }
+        }
+        parts.push(this.t(`代码模组 ${enabledCnt}/${this.compiledMods.length}`, `Code Mods: ${enabledCnt}/${this.compiledMods.length}`));
+      }
       if (this.vfsOverrides > 0) {
-        parts.push(this.t(`模组覆盖 ${this.vfsOverrides}`, `Overrides: ${this.vfsOverrides}`));
+        parts.push(this.t(`资产覆盖 ${this.vfsOverrides}`, `Overrides: ${this.vfsOverrides}`));
       }
       this.statusText = parts.join('  |  ');
     } catch (_e) {
@@ -206,6 +233,8 @@ struct Index {
 
   private refreshMods(): void {
     const dir = this.getFilesDir();
+    const resDir = this.getResourceDir();
+    this.compiledMods = loadCompiledMods(resDir, dir);
     if (!dir) {
       return;
     }
@@ -221,9 +250,9 @@ struct Index {
     this.showOverlay = !this.showOverlay;
     ohosBridge.setOverlayOpen(this.showOverlay);
     if (this.showOverlay) {
-      this.refreshStatus();
       this.refreshSaves();
       this.refreshMods();
+      this.refreshStatus();
       this.saveMessage = '';
       this.modMessage = '';
       this.startStatusPolling();
@@ -387,15 +416,38 @@ struct Index {
         this.saveMessage = this.t('已取消导入。', 'Import cancelled.');
       } else if (res.ok) {
         this.refreshSaves();
+        this.savesDirty = true;
         this.saveMessage = this.t(
-          `已写入槽位 ${slot}（已自动备份原档）。请返回主菜单或重启游戏生效。`,
-          `Slot ${slot} updated (auto-snapshot saved). Return to title or restart to apply.`
+          `已直接覆盖槽位 ${slot}（原档已自动快照并清理旧缓存）。主菜单将自动刷新；若当前正在游玩该档，请点下方「直接退出游戏」重启，勿点游戏内「保存并退出」。`,
+          `Slot ${slot} replaced (auto-snapshot saved). Title screen refreshes automatically; if currently in-game, use "Exit Game" below instead of in-game Save & Quit.`
         );
       } else {
         this.saveMessage = this.t(`导入失败：${res.detail}`, `Import failed: ${res.detail}`);
       }
     } finally {
       this.saveBusy = false;
+    }
+  }
+
+  private onDeleteSlot(slot: number): void {
+    if (this.saveBusy) {
+      return;
+    }
+    const dir = this.getFilesDir();
+    if (!dir) {
+      this.saveMessage = this.t('沙箱目录不可用', 'Sandbox unavailable');
+      return;
+    }
+    const res = deleteSaveSlot(dir, slot);
+    this.refreshSaves();
+    if (res.ok) {
+      this.savesDirty = true;
+      this.saveMessage = this.t(
+        `已清空槽位 ${slot}（已自动保存回滚快照）。`,
+        `Cleared slot ${slot} (auto-snapshot saved).`
+      );
+    } else {
+      this.saveMessage = this.t(`清空失败：${res.detail}`, `Clear failed: ${res.detail}`);
     }
   }
 
@@ -475,9 +527,10 @@ struct Index {
         this.saveMessage = this.t('已取消导入。', 'Import cancelled.');
       } else if (res.ok) {
         this.refreshSaves();
+        this.savesDirty = true;
         this.saveMessage = this.t(
-          `已恢复 ${res.count} 个存档文件（覆盖前已自动创建快照）。请返回主菜单或重启生效。`,
-          `Restored ${res.count} file(s) (auto-snapshot saved). Return to title or restart to apply.`
+          `已恢复 ${res.count} 个存档文件（覆盖前已自动创建快照）。主菜单将自动刷新；若当前在游戏中请直接退出重启。`,
+          `Restored ${res.count} file(s) (auto-snapshot saved). Title refreshes automatically; if in-game, exit & relaunch.`
         );
       } else {
         this.saveMessage = this.t(`导入失败：${res.detail}`, `Import failed: ${res.detail}`);
@@ -498,9 +551,10 @@ struct Index {
     const res = restoreSnapshot(dir, snap.id);
     this.refreshSaves();
     if (res.ok) {
+      this.savesDirty = true;
       this.saveMessage = this.t(
-        `已回滚至快照 ${snap.createdAt}（${res.count} 个文件）。请返回主菜单或重启生效。`,
-        `Rolled back to snapshot ${snap.createdAt} (${res.count} file(s)). Return to title or restart.`
+        `已回滚至快照 ${snap.createdAt}（${res.count} 个文件）。主菜单将自动刷新；若当前在游戏中请直接退出重启。`,
+        `Rolled back to snapshot ${snap.createdAt} (${res.count} file(s)). Title refreshes automatically; if in-game, exit & relaunch.`
       );
     } else {
       this.saveMessage = this.t(`回滚失败：${res.detail}`, `Rollback failed: ${res.detail}`);
@@ -542,7 +596,11 @@ struct Index {
     const ctx = this.getHostContext();
     if (ctx) {
       ctx.terminateSelf().catch(() => {
-        // Ignore terminate errors.
+        try {
+          ctx.getApplicationContext().killAllProcesses().catch(() => {});
+        } catch (_e) {
+          // Ignore killAllProcesses fallback errors.
+        }
       });
     }
   }
@@ -680,8 +738,8 @@ struct Index {
       // Feature Toggles
       Row() {
         Column({ space: 2 }) {
-          Text(this.t('3:2 宽屏原生满屏适配', '3:2 Native Wide Aspect')).fontSize(14).fontColor('#E2E6EE')
-          Text(this.t('消除 MatePad Edge 3:2 屏幕上下黑边', 'Removes letterbox bars on 3:2 displays'))
+          Text(this.t('宽屏 / 全面屏比例自适应', 'Native Wide Aspect')).fontSize(14).fontColor('#E2E6EE')
+          Text(this.t('消除手机全面屏、3:2 平板与 PC/2in1 窗口黑边', 'Removes letterbox bars on phones, 3:2 tablets & PC/2in1'))
             .fontSize(11).fontColor('#8A94A8')
         }
         .layoutWeight(1)
@@ -802,6 +860,19 @@ struct Index {
               .onClick(() => {
                 void this.onExportSlot(info.slot);
               })
+
+            if (info.exists) {
+              Button(this.t('清', 'Del'))
+                .fontSize(11)
+                .height(30)
+                .backgroundColor('#5B2A2A')
+                .fontColor('#F5B8B8')
+                .borderRadius(6)
+                .enabled(!this.saveBusy)
+                .onClick(() => {
+                  this.onDeleteSlot(info.slot);
+                })
+            }
           }
           .width('100%')
           .padding({ left: 10, right: 10, top: 8, bottom: 8 })
@@ -848,6 +919,19 @@ struct Index {
           })
       }
       .width('100%')
+
+      if (this.savesDirty) {
+        Button(this.t('直接退出游戏（不覆盖刚导入的存档）', 'Exit Game Now (Apply Imported Save)'))
+          .fontSize(12)
+          .height(34)
+          .width('100%')
+          .backgroundColor('#9E4637')
+          .fontColor('#FFFFFF')
+          .borderRadius(6)
+          .onClick(() => {
+            this.exitToRestart();
+          })
+      }
 
       if (this.saveMessage.length > 0) {
         Text(this.saveMessage)
@@ -902,17 +986,144 @@ struct Index {
   @Builder
   private modsTab() {
     Column({ space: 12 }) {
+      // Section 1: PC-compiled Static Code Mods (BepInEx / C#)
+      Column({ space: 6 }) {
+        Row({ space: 8 }) {
+          Text(this.t(
+            `PC 静态编织模组（${this.compiledMods.length} 个）`,
+            `PC-Compiled Code Mods (${this.compiledMods.length})`
+          ))
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#E8C382')
+            .layoutWeight(1)
+
+          if (this.modsDirty) {
+            Button(this.t('退出游戏以重启', 'Exit to Restart'))
+              .fontSize(12)
+              .height(30)
+              .backgroundColor('#9E4637')
+              .fontColor('#FFFFFF')
+              .borderRadius(6)
+              .onClick(() => {
+                this.exitToRestart();
+              })
+          }
+        }
+        .width('100%')
+
+        Text(this.t(
+          '通过 PC 端 mods/bepinex/ 静态织入 libil2cpp.so。BepInEx 插件可在此直接开关（重启生效，无需重编）。',
+          'Statically woven into libil2cpp.so from PC mods/bepinex/. Toggle BepInEx plugins below (restart to apply, no rebuild needed).'
+        ))
+          .fontSize(11)
+          .fontColor('#949FB2')
+          .width('100%')
+
+        if (this.compiledMods.length === 0) {
+          Column({ space: 3 }) {
+            Text(this.t('当前安装包未编入 PC 代码模组', 'No PC-compiled code mods in this build'))
+              .fontSize(12)
+              .fontColor('#8B95A8')
+            Text(this.t('在 PC 端将 N 网 BepInEx .dll 放入 mods/bepinex/ 后增量重编 entry.hap 即可', 'Drop BepInEx .dll files into mods/bepinex/ on PC and rebuild entry.hap'))
+              .fontSize(11)
+              .fontColor('#6E7788')
+          }
+          .width('100%')
+          .padding({ top: 12, bottom: 12, left: 10, right: 10 })
+          .backgroundColor('#191E29')
+          .borderRadius(8)
+        } else {
+          Column({ space: 8 }) {
+            ForEach(this.compiledMods, (cmod: CompiledModItem) => {
+              Column({ space: 4 }) {
+                Row({ space: 8 }) {
+                  Column({ space: 3 }) {
+                    Row({ space: 6 }) {
+                      Text(cmod.version.length > 0 ? `${cmod.name} v${cmod.version}` : cmod.name)
+                        .fontSize(13)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(cmod.enabled ? '#FFFFFF' : '#858E9E')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(cmod.status)
+                        .fontSize(10)
+                        .fontColor(cmod.status === 'Ok' ? '#11141B' : (cmod.status === 'Partial' ? '#11141B' : '#DCE6FF'))
+                        .backgroundColor(cmod.status === 'Ok' ? '#7BC48F' : (cmod.status === 'Partial' ? '#E5B85C' : '#35496B'))
+                        .borderRadius(4)
+                        .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                      if (cmod.kind === 'bepinex' && cmod.patched > 0) {
+                        Text(this.t(`${cmod.patched} 处补丁`, `${cmod.patched} patch(es)`))
+                          .fontSize(10)
+                          .fontColor('#D9B982')
+                          .backgroundColor('#2E271E')
+                          .borderRadius(4)
+                          .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                      }
+                    }
+
+                    Text(cmod.guid.length > 0 ? `${cmod.guid}  ·  ${cmod.file}` : cmod.file)
+                      .fontSize(11)
+                      .fontColor('#8A94A8')
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  if (cmod.kind === 'bepinex' && cmod.assembly.length > 0) {
+                    Toggle({ type: ToggleType.Switch, isOn: cmod.enabled })
+                      .selectedColor('#D99B4E')
+                      .onChange((isOn: boolean) => {
+                        const dir = this.getFilesDir();
+                        const resDir = this.getResourceDir();
+                        if (dir) {
+                          this.compiledMods = setCompiledBepInExEnabled(resDir, dir, cmod.assembly, isOn);
+                          this.modsDirty = true;
+                          this.modMessage = this.t(
+                            `已${isOn ? '启用' : '禁用'}「${cmod.name}」，重启游戏后生效。`,
+                            `${isOn ? 'Enabled' : 'Disabled'} "${cmod.name}". Restart game to apply.`
+                          );
+                          this.refreshStatus();
+                        }
+                      })
+                  }
+                }
+                .width('100%')
+
+                if (cmod.issues.length > 0) {
+                  Text(cmod.issues.join(' ; '))
+                    .fontSize(10)
+                    .fontColor('#E5B85C')
+                    .width('100%')
+                }
+              }
+              .width('100%')
+              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+              .backgroundColor('#1B202C')
+              .border({ width: 1, color: '#2B3344', radius: 8 })
+            }, (cmod: CompiledModItem) => `${cmod.kind}-${cmod.assembly}-${cmod.file}-${cmod.enabled}`)
+          }
+          .width('100%')
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+
+      Divider().color('#272E3C')
+
+      // Section 2: Hot-swappable VFS Asset Mods
       Column({ space: 4 }) {
         Text(this.t(
-          `当前运行时生效的资产覆盖文件：${this.vfsOverrides} 个`,
-          `Active VFS asset overrides this session: ${this.vfsOverrides} file(s)`
+          `热加载资产模组（当前生效覆盖：${this.vfsOverrides} 个文件）`,
+          `Hot-Swappable Asset Mods (Active VFS overrides: ${this.vfsOverrides})`
         ))
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
+          .fontSize(14)
+          .fontWeight(FontWeight.Bold)
           .fontColor('#E8C382')
         Text(this.t(
-          '支持免重包热加载资产类模组（.zip / .bundle / 汉化 / 贴图 / 音频），列表越靠上优先级越高；C# 代码类模组请通过 PC 端构建器静态编织。',
-          'Supports hot-swappable asset mods (.zip / .bundle) with top-first priority. Code/C# mods must be statically woven via the PC builder.'
+          '支持免重包热加载资产类模组（.zip / .bundle / 汉化 / 贴图 / 音频），列表越靠上优先级越高。',
+          'Supports hot-swappable asset mods (.zip / .bundle) with top-first priority.'
         ))
           .fontSize(11)
           .fontColor('#949FB2')
@@ -949,8 +1160,8 @@ struct Index {
 
       if (this.modsDirty) {
         Text(this.t(
-          '模组列表已变更，请退出并重新启动游戏使 VFS 覆盖生效。',
-          'Mod list changed. Restart the game for VFS overrides to take effect.'
+          '模组状态已变更，请退出并重新启动游戏使其生效。',
+          'Mod state changed. Restart the game to apply changes.'
         ))
           .fontSize(12)
           .fontColor('#F5B869')
@@ -1082,6 +1293,12 @@ struct Index {
         .height('100%')
         .focusable(true)
         .defaultFocus(true)
+        .parallelGesture(
+          TapGesture({ count: 1, fingers: 3 })
+            .onAction(() => {
+              this.toggleOverlay();
+            })
+        )
 
       // Floating F10 / (LB+RB+Start) Configuration, Save & Mod Overlay
       if (this.showOverlay) {
@@ -1148,8 +1365,8 @@ struct Index {
               Divider().color('#272E3C')
 
               Text(this.t(
-                '快捷键：F10 / LB+RB+Start 呼出菜单  |  F11 / Alt+Enter 切换全屏  |  Esc 关闭',
-                'Shortcuts: F10 / LB+RB+Start = Menu  |  F11 / Alt+Enter = Fullscreen  |  Esc = Close'
+                '快捷键：F10 / LB+RB+Start / 三指轻点 呼出菜单  |  F11 / Alt+Enter 切换全屏  |  Esc 关闭',
+                'Shortcuts: F10 / LB+RB+Start / 3-Finger Tap = Menu  |  F11 / Alt+Enter = Fullscreen  |  Esc = Close'
               ))
                 .fontSize(11)
                 .fontColor('#7D8799')

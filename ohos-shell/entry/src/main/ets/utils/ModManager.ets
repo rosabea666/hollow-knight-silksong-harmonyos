@@ -23,6 +23,36 @@ export interface ModOpResult {
   detail: string;
 }
 
+export interface CompiledModItem {
+  kind: 'bepinex' | 'csharp';
+  assembly: string;
+  file: string;
+  name: string;
+  version: string;
+  guid: string;
+  status: string;
+  patched: number;
+  issues: Array<string>;
+  enabled: boolean;
+}
+
+interface RawCompiledBepInExEntry {
+  assembly?: string;
+  file?: string;
+  name?: string;
+  version?: string;
+  guid?: string;
+  status?: string;
+  patched?: number;
+  issues?: Array<string>;
+}
+
+interface RawCompiledModsManifest {
+  version?: number;
+  bepinex?: Array<RawCompiledBepInExEntry>;
+  csharp?: Array<string>;
+}
+
 const COPY_CHUNK_BYTES = 256 * 1024;
 
 function ensureDir(dirPath: string): void {
@@ -336,4 +366,124 @@ export function deleteMod(filesDir: string, modId: string): Array<ModItem> {
   cfg.mods = cfg.mods.filter((m: ModItem) => m.id !== modId);
   saveModsConfig(filesDir, cfg);
   return cfg.mods;
+}
+
+function readDisabledBepInExAssemblies(filesDir: string): Set<string> {
+  const disabled = new Set<string>();
+  const path = `${filesDir}/bepinex/disabled-assemblies.txt`;
+  try {
+    if (!fs.accessSync(path)) {
+      return disabled;
+    }
+    const text = fs.readTextSync(path);
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const name = lines[i].trim();
+      if (name.length > 0) {
+        disabled.add(name.toLowerCase());
+      }
+    }
+  } catch (_e) {
+    // Default to all enabled if unreadable.
+  }
+  return disabled;
+}
+
+export function loadCompiledMods(resourceDir: string, filesDir: string): Array<CompiledModItem> {
+  const result: Array<CompiledModItem> = [];
+  if (!resourceDir) {
+    return result;
+  }
+  const manifestPath = `${resourceDir}/compiled_mods.json`;
+  try {
+    if (!fs.accessSync(manifestPath)) {
+      return result;
+    }
+    const parsed = JSON.parse(fs.readTextSync(manifestPath)) as RawCompiledModsManifest;
+    const disabled = filesDir ? readDisabledBepInExAssemblies(filesDir) : new Set<string>();
+
+    if (parsed && Array.isArray(parsed.bepinex)) {
+      for (let i = 0; i < parsed.bepinex.length; i++) {
+        const entry = parsed.bepinex[i];
+        if (!entry) {
+          continue;
+        }
+        const asm = (entry.assembly || '').trim();
+        const fileName = (entry.file || (asm ? `${asm}.dll` : '')).trim();
+        const displayName = (entry.name || asm || fileName || 'BepInEx Mod').trim();
+        const issues: Array<string> = Array.isArray(entry.issues) ? entry.issues : [];
+        const isDisabled = asm.length > 0 && disabled.has(asm.toLowerCase());
+        result.push({
+          kind: 'bepinex',
+          assembly: asm,
+          file: fileName,
+          name: displayName,
+          version: (entry.version || '').trim(),
+          guid: (entry.guid || '').trim(),
+          status: (entry.status || 'Ok').trim(),
+          patched: typeof entry.patched === 'number' ? entry.patched : 0,
+          issues: issues,
+          enabled: !isDisabled,
+        });
+      }
+    }
+
+    if (parsed && Array.isArray(parsed.csharp)) {
+      for (let i = 0; i < parsed.csharp.length; i++) {
+        const csName = (parsed.csharp[i] || '').trim();
+        if (!csName) {
+          continue;
+        }
+        result.push({
+          kind: 'csharp',
+          assembly: 'SilksongUserMods',
+          file: csName,
+          name: csName,
+          version: '',
+          guid: '',
+          status: 'C#',
+          patched: 0,
+          issues: [],
+          enabled: true,
+        });
+      }
+    }
+  } catch (_e) {
+    // Ignore malformed manifest.
+  }
+  return result;
+}
+
+export function setCompiledBepInExEnabled(
+  resourceDir: string,
+  filesDir: string,
+  assemblyName: string,
+  enabled: boolean
+): Array<CompiledModItem> {
+  if (filesDir && assemblyName) {
+    try {
+      const bepinexDir = `${filesDir}/bepinex`;
+      ensureDir(bepinexDir);
+      const disabledPath = `${bepinexDir}/disabled-assemblies.txt`;
+      const keep: Array<string> = [];
+      const targetLower = assemblyName.toLowerCase();
+      if (fs.accessSync(disabledPath)) {
+        const lines = fs.readTextSync(disabledPath).split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (line.length > 0 && line.toLowerCase() !== targetLower) {
+            keep.push(line);
+          }
+        }
+      }
+      if (!enabled) {
+        keep.push(assemblyName);
+      }
+      const content = keep.length > 0 ? `${keep.join('\n')}\n` : '';
+      writeTextAtomic(disabledPath, content);
+    } catch (_e) {
+      // Ignore write failures; next refresh reflects disk state.
+    }
+  }
+  return loadCompiledMods(resourceDir, filesDir);
 }

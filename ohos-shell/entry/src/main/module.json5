@@ -5,8 +5,9 @@
     "description": "$string:module_desc",
     "mainElement": "GameAbility",
     "deviceTypes": [
-      "2in1",
-      "tablet"
+      "phone",
+      "tablet",
+      "2in1"
     ],
     "deliveryWithInstall": true,
     "installationFree": false,
@@ -20,6 +21,7 @@
         "label": "$string:GameAbility_label",
         "startWindowIcon": "$media:startIcon",
         "startWindowBackground": "$color:start_window_background",
+        "orientation": "auto_rotation_landscape",
         "exported": true,
         "skills": [
           {

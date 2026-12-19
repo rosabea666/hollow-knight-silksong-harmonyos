@@ -308,6 +308,68 @@ def compile_all(game_dir: Path, unity_dir: Path, out_dir: Path, force: bool = Fa
     return out_dir
 
 
+def compile_bepinex_shims(
+    game_dir: Path,
+    unity_dir: Path,
+    out_dir: Path,
+    input_system_dll: Path | None = None,
+    force: bool = False,
+) -> tuple[Path, Path]:
+    """Compile HarmonyOS build-time BepInEx.dll and 0Harmony.dll shims."""
+    data_dir = find_data_dir(game_dir)
+    managed_dir = data_dir / "Managed"
+    bcl_dir = unity_dir / "Data" / "MonoBleedingEdge" / "lib" / "mono" / "unityaot-linux"
+    engine_dir = unity_dir / "Data" / "PlaybackEngines" / "AndroidPlayer" / "Variations" / "il2cpp" / "Managed"
+    csc_dll = unity_dir / "Data" / "DotNetSdkRoslyn" / "csc.dll"
+    shim_src_root = REPO_ROOT / "builder" / "bepinex_shim" / "src"
+
+    for req in (managed_dir, bcl_dir, engine_dir, csc_dll, shim_src_root):
+        if not req.exists():
+            raise FileNotFoundError(f"Missing required path: {req}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = REPO_ROOT / "build" / "patch_work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    seen: set[str] = set()
+    refs: list[Path] = []
+    if input_system_dll is not None and input_system_dll.is_file():
+        seen.add("Unity.InputSystem.dll")
+        refs.append(input_system_dll)
+    for d in (bcl_dir, engine_dir, managed_dir):
+        for dll in sorted(d.glob("*.dll")):
+            if dll.name in ("BepInEx.dll", "0Harmony.dll"):
+                continue
+            if dll.name not in seen:
+                seen.add(dll.name)
+                refs.append(dll)
+
+    defs = ["UNITY_ANDROID", "ENABLE_INPUT_SYSTEM"]
+    nowarns = "0169,0414,0649,0067,0108,0114,0436"
+
+    outputs: list[Path] = []
+    for asm_name, subdir in (("BepInEx", "bepinex"), ("0Harmony", "harmony")):
+        srcs = sorted((shim_src_root / subdir).rglob("*.cs"))
+        if not srcs:
+            raise FileNotFoundError(f"No C# sources found under {shim_src_root / subdir}")
+        out_dll = out_dir / f"{asm_name}.dll"
+        stamp = work_dir / f"{asm_name}.sha256"
+        sig = hash_inputs(";".join(defs), refs, srcs)
+        if force or not out_dll.is_file() or not stamp.is_file() or stamp.read_text(encoding="utf-8") != sig:
+            print(f"[compile_patches] Compiling {asm_name}.dll ({len(srcs)} sources)...")
+            run_csc(csc_dll, work_dir / f"{asm_name.lower()}.rsp", out_dll, refs, srcs, defs, nowarns, unsafe=False)
+            stamp.write_text(sig, encoding="utf-8")
+        else:
+            print(f"[compile_patches] {asm_name}.dll up-to-date (cached)")
+        outputs.append(out_dll)
+
+    print(
+        f"[compile_patches] OK shims: BepInEx.dll={outputs[0].stat().st_size//1024}KB, "
+        f"0Harmony.dll={outputs[1].stat().st_size//1024}KB"
+    )
+    return outputs[0], outputs[1]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compile HarmonyOS Route B managed patch DLLs.")
     parser.add_argument("--game-dir", type=Path)

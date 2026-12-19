@@ -222,6 +222,48 @@ function safeUnlink(filePath: string): void {
   }
 }
 
+function touchSaveReloadToken(filesDir: string): void {
+  try {
+    writeTextAtomic(`${filesDir}/save-reload.token`, `${Date.now()}_${Math.floor(Math.random() * 100000)}\n`);
+  } catch (_e) {
+    // Best-effort live cache invalidation signal.
+  }
+}
+
+function cleanSlotAuxiliaryFiles(defaultDir: string, slot: number): void {
+  const mainPrefix = `user${slot}.dat`;
+  const verPrefix = `user${slot}_`;
+  try {
+    if (fs.accessSync(defaultDir)) {
+      const names = fs.listFileSync(defaultDir);
+      for (let i = 0; i < names.length; i++) {
+        const n = names[i];
+        if (n === `${mainPrefix}.new` ||
+            n === `${mainPrefix}.bak` ||
+            n.startsWith(`${mainPrefix}.bak`) ||
+            (n.startsWith(verPrefix) && n.endsWith('.dat'))) {
+          safeUnlink(`${defaultDir}/${n}`);
+        }
+      }
+    }
+  } catch (_e) {
+    // Ignore auxiliary file cleanup errors.
+  }
+  try {
+    removeRecursive(`${defaultDir}/Restore_Points${slot}`);
+  } catch (_e) {
+    // Ignore Restore_Points cleanup errors.
+  }
+}
+
+function copyUriToPathAtomic(srcUri: string, dstPath: string): void {
+  const tmpPath = `${dstPath}.import_tmp`;
+  safeUnlink(tmpPath);
+  copyUriToPath(srcUri, tmpPath);
+  safeUnlink(dstPath);
+  fs.renameSync(tmpPath, dstPath);
+}
+
 export function listSaveSlots(filesDir: string): Array<SaveSlotInfo> {
   const result: Array<SaveSlotInfo> = [];
   const defaultDir = `${filesDir}/default`;
@@ -371,6 +413,7 @@ export function restoreSnapshot(filesDir: string, snapshotId: string): SaveOpRes
       removeRecursive(defaultDir);
     }
     const count = copyDirRecursive(srcData, defaultDir);
+    touchSaveReloadToken(filesDir);
     return { ok: true, cancelled: false, count: count, detail: snapshotId };
   } catch (e) {
     const err = e as BusinessError;
@@ -413,16 +456,37 @@ export async function importSlotDat(ctx: common.UIAbilityContext, filesDir: stri
 
     const defaultDir = `${filesDir}/default`;
     ensureDir(defaultDir);
-    if (fs.accessSync(`${defaultDir}/user${slot}.dat`)) {
+    const dstPath = `${defaultDir}/user${slot}.dat`;
+    if (fs.accessSync(dstPath)) {
       createAutoSnapshot(filesDir, `替换槽位 ${slot} 前自动备份`);
     }
 
-    const dstPath = `${defaultDir}/user${slot}.dat`;
-    copyUriToPath(uris[0], dstPath);
-    // Clean any stale SafeIo / Unity temp file so the game loads the new slot cleanly.
-    safeUnlink(`${dstPath}.new`);
-    safeUnlink(`${dstPath}.bak`);
+    // Replace atomically and remove stale backups/version copies/Restore_Points
+    // belonging to the previous save in this slot (already preserved in auto-snapshot).
+    copyUriToPathAtomic(uris[0], dstPath);
+    cleanSlotAuxiliaryFiles(defaultDir, slot);
+    touchSaveReloadToken(filesDir);
 
+    return { ok: true, cancelled: false, count: 1, detail: `user${slot}.dat` };
+  } catch (e) {
+    const err = e as BusinessError;
+    return { ok: false, cancelled: false, count: 0, detail: `${err.code ?? ''} ${err.message ?? String(e)}` };
+  }
+}
+
+export function deleteSaveSlot(filesDir: string, slot: number): SaveOpResult {
+  const defaultDir = `${filesDir}/default`;
+  const dstPath = `${defaultDir}/user${slot}.dat`;
+  try {
+    if (!fs.accessSync(dstPath)) {
+      cleanSlotAuxiliaryFiles(defaultDir, slot);
+      touchSaveReloadToken(filesDir);
+      return { ok: true, cancelled: false, count: 0, detail: `user${slot}.dat` };
+    }
+    createAutoSnapshot(filesDir, `清空槽位 ${slot} 前自动备份`);
+    safeUnlink(dstPath);
+    cleanSlotAuxiliaryFiles(defaultDir, slot);
+    touchSaveReloadToken(filesDir);
     return { ok: true, cancelled: false, count: 1, detail: `user${slot}.dat` };
   } catch (e) {
     const err = e as BusinessError;
@@ -545,6 +609,7 @@ export async function importFullBackup(ctx: common.UIAbilityContext, filesDir: s
         }
         restored++;
       }
+      touchSaveReloadToken(filesDir);
       return { ok: true, cancelled: false, count: restored, detail: 'json' };
     }
 
@@ -576,6 +641,7 @@ export async function importFullBackup(ctx: common.UIAbilityContext, filesDir: s
       restored += copyDirRecursive(root, defaultDir);
     }
 
+    touchSaveReloadToken(filesDir);
     return { ok: true, cancelled: false, count: restored, detail: 'zip' };
   } catch (e) {
     const err = e as BusinessError;

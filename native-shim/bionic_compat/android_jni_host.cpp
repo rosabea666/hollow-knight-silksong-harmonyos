@@ -34,6 +34,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include <deviceinfo.h>
 #include <hilog/log.h>
 
 #define JNI_LOG_DOMAIN 0xD001100
@@ -1625,6 +1626,26 @@ static jboolean dispatch_boolean_method(FakeObject* self, MethodKey* mk, const J
 static std::atomic<int32_t> g_target_frame_us{8333};
 static std::vector<FakeObject*> g_input_device_listeners;
 static void (*g_cursor_visible_cb)(bool visible) = nullptr;
+static void (*g_quit_cb)() = nullptr;
+static std::atomic<bool> g_quit_dispatched{false};
+
+static void notify_ohaudio_pause(bool paused);
+
+static void trigger_host_quit(const char* reason) {
+    if (g_quit_dispatched.exchange(true)) return;
+    JLOGI("Triggering host quit (reason=%{public}s)", reason ? reason : "unknown");
+    notify_ohaudio_pause(true);
+    if (g_cursor_visible_cb) {
+        g_cursor_visible_cb(true);
+    }
+    if (g_quit_cb) {
+        g_quit_cb();
+    }
+}
+
+static const char* safe_ohos_str(const char* s, const char* fallback) {
+    return (s && s[0] != '\0') ? s : fallback;
+}
 
 static void dispatch_void_method(FakeObject* self, MethodKey* mk, jobject arg0_obj) {
     const std::string& m = mk->name;
@@ -1746,6 +1767,12 @@ static void dispatch_void_method(FakeObject* self, MethodKey* mk, jobject arg0_o
         mi->int_fields["totalMem"] = 16LL * 1024 * 1024 * 1024;
         mi->int_fields["threshold"] = 256LL * 1024 * 1024;
         mi->int_fields["lowMemory"] = 0;
+        return;
+    }
+    if (m == "finish" || m == "finishAffinity" || m == "finishAndRemoveTask" ||
+        m == "killProcess" || m == "exit" ||
+        (m == "kill" && mk->cls.find("UnityPlayer") != std::string::npos)) {
+        trigger_host_quit(m.c_str());
         return;
     }
     if (m == "reportFullyDrawn" || m == "hidePreservedContent" || m == "disableLogger" ||
@@ -2400,9 +2427,15 @@ static jobject jni_GetStaticObjectField(JNIEnv*, jclass, jfieldID fid) {
     auto* fk = reinterpret_cast<FieldKey*>(fid);
     if (fk->name == "currentActivity" || fk->name == "currentContext") return g_context_obj;
     if (fk->name == "MEDIA_MOUNTED") return make_jstring("mounted");
-    if (fk->name == "MODEL") return make_jstring("MatePad Edge");
-    if (fk->name == "MANUFACTURER" || fk->name == "BRAND") return make_jstring("HUAWEI");
-    if (fk->name == "DEVICE" || fk->name == "PRODUCT") return make_jstring("QXS-W00");
+    if (fk->name == "MODEL") {
+        return make_jstring(safe_ohos_str(OH_GetMarketName(),
+                            safe_ohos_str(OH_GetProductModel(), "HarmonyOS Device")));
+    }
+    if (fk->name == "MANUFACTURER") return make_jstring(safe_ohos_str(OH_GetManufacture(), "HUAWEI"));
+    if (fk->name == "BRAND") return make_jstring(safe_ohos_str(OH_GetBrand(), "HUAWEI"));
+    if (fk->name == "DEVICE" || fk->name == "PRODUCT") {
+        return make_jstring(safe_ohos_str(OH_GetProductModel(), "HarmonyOS"));
+    }
     if (fk->name == "HARDWARE" || fk->name == "BOARD") return make_jstring("kirin");
     if (fk->name == "RELEASE") return make_jstring("13");
     if (fk->name == "CPU_ABI") return make_jstring("arm64-v8a");
@@ -3361,7 +3394,8 @@ static void unity_main_loop() {
                   (unsigned long long)f, (int)keep_going);
         }
         if (!keep_going) {
-            JLOGI("Unity nativeRender returned false; stopping loop");
+            JLOGI("Unity nativeRender returned false; stopping loop and requesting ability exit");
+            trigger_host_quit("nativeRender=false");
             break;
         }
     }
@@ -3508,6 +3542,10 @@ void set_fps_cap(int32_t fps) {
 
 void set_cursor_visible_cb(void (*cb)(bool visible)) {
     g_cursor_visible_cb = cb;
+}
+
+void set_quit_cb(void (*cb)()) {
+    g_quit_cb = cb;
 }
 
 void on_surface_created(void* oh_native_window, int32_t width, int32_t height) {

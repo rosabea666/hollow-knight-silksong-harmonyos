@@ -1,5 +1,7 @@
 # 《空洞骑士：丝之歌》HarmonyOS 7（2in1 / MatePad Edge）原生 IL2CPP 移植执行计划
 
+> **归档提示**：本计划书覆盖的 Phase 0–5（及后续 Phase 6 全形态手机/平板/2in1、N 网 BepInEx 静态织入与 LZ4 体积压缩优化）均已完成实机验收。普通用户请直接阅读 [**`README.md`**](README.md) 与 [**零基础中文傻瓜教程 (`docs/BEGINNER_GUIDE_ZH.md`)**](docs/BEGINNER_GUIDE_ZH.md)，完整里程碑记录见 [**`docs/PROGRESS.md`**](docs/PROGRESS.md)。
+
 > **文档说明**：本计划为面向 AI 编程 Agent 与开发者协作执行的正式蓝图（`PORTING_PLAN.md`），经架构评审确定了以下**不可违背的核心约束**：
 > 1. **目标设备与系统**：主力验证设备为 **Huawei MatePad Edge**（麒麟 X90/X90A + Maleoon GPU，14.2" 3K 120Hz，16GB+ RAM），目标系统为 **HarmonyOS 7（`2in1` + `tablet` 双兼容）**。
 > 2. **交互形态**：**不开发触控虚拟手柄与折叠屏悬停模式**，专注**物理手柄（HarmonyOS `GameControllerKit`）+ 外接键鼠（`InputKit`）+ 2in1 自由窗口/全屏/120Hz 体验**；应用点击即直启游戏，通过游戏内快捷键（`F10` 或手柄组合键）唤出 ArkUI 悬浮配置与存档备份面板。

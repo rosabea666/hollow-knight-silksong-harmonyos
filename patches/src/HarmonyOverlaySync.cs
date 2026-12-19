@@ -1,15 +1,18 @@
 #if UNITY_ANDROID && !UNITY_EDITOR
 using System;
 using System.IO;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-// Clean HarmonyOS runtime sync for F10 ArkUI settings + optional lightweight FPS/perf HUD.
+// Clean HarmonyOS runtime sync for F10 ArkUI settings + live save-slot cache refresh + optional FPS HUD.
 public class HarmonyOverlaySync : MonoBehaviour
 {
     static HarmonyOverlaySync _instance;
 
     DateTime _lastWriteUtc = DateTime.MinValue;
+    DateTime _lastSaveTokenUtc = DateTime.MinValue;
+    bool _saveTokenInitialized;
     float _nextPollTime;
     int _resScale = 100;
     int _fpsCap = 120;
@@ -89,6 +92,71 @@ public class HarmonyOverlaySync : MonoBehaviour
         if (Time.unscaledTime < _nextPollTime) return;
         _nextPollTime = Time.unscaledTime + 0.5f;
         PollAndApply(force: false);
+        PollSaveReloadToken();
+    }
+
+    void PollSaveReloadToken()
+    {
+        try
+        {
+            string tokenPath = Path.Combine(Application.persistentDataPath, "save-reload.token");
+            bool exists = File.Exists(tokenPath);
+            DateTime mtime = exists ? File.GetLastWriteTimeUtc(tokenPath) : DateTime.MinValue;
+            if (!_saveTokenInitialized)
+            {
+                _saveTokenInitialized = true;
+                _lastSaveTokenUtc = mtime;
+                return;
+            }
+            if (!exists || mtime == _lastSaveTokenUtc) return;
+            _lastSaveTokenUtc = mtime;
+            InvalidateSaveSlotCaches();
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[HarmonyOverlaySync] save-reload poll error: " + e.Message);
+        }
+    }
+
+    static void InvalidateSaveSlotCaches()
+    {
+        try
+        {
+            var buttons = Resources.FindObjectsOfTypeAll<UnityEngine.UI.SaveSlotButton>();
+            if (buttons == null || buttons.Length == 0)
+            {
+                Debug.Log("[HarmonyOverlaySync] save-reload token changed (no SaveSlotButton loaded)");
+                return;
+            }
+            var preloadField = typeof(UnityEngine.UI.SaveSlotButton).GetField(
+                "preloadOperation", BindingFlags.NonPublic | BindingFlags.Instance);
+            var gm = GameManager.instance;
+            int cleared = 0;
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                var btn = buttons[i];
+                if (btn == null || !btn.gameObject.scene.IsValid()) continue;
+                try
+                {
+                    if (preloadField != null) preloadField.SetValue(btn, null);
+                    btn.ClearCache();
+                    if (gm != null && btn.gameObject.activeInHierarchy)
+                    {
+                        btn.Prepare(gm, true, false, true);
+                    }
+                    cleared++;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[HarmonyOverlaySync] SaveSlotButton refresh error: " + ex.Message);
+                }
+            }
+            Debug.Log($"[HarmonyOverlaySync] Invalidated & refreshed {cleared} SaveSlotButton cache(s)");
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[HarmonyOverlaySync] InvalidateSaveSlotCaches error: " + e.Message);
+        }
     }
 
     void PollAndApply(bool force)

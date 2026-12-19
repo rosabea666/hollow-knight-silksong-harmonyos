@@ -1,4 +1,5 @@
 import { UIAbility, Want, AbilityConstant, application } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -24,6 +25,7 @@ export default class GameAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, 'GameAbility onCreate (resDir=%{public}s, filesDir=%{public}s)',
       this.context.resourceDir, this.context.filesDir);
     AppStorage.setOrCreate('filesDir', this.context.filesDir);
+    AppStorage.setOrCreate('resourceDir', this.context.resourceDir);
     ohosBridge.setSandboxPaths(this.context.resourceDir, this.context.filesDir);
     void this.resolveAssetPacks();
   }
@@ -89,18 +91,26 @@ export default class GameAbility extends UIAbility {
     }
   }
 
+  private enforceLandscapeIfMobile(win: window.Window): void {
+    const dt = (deviceInfo.deviceType || '').toLowerCase();
+    if (dt === 'phone' || dt === 'tablet') {
+      win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE).catch(() => {});
+      win.setWindowSystemBarEnable([]).catch(() => {});
+    }
+  }
+
   onWindowStageCreate(windowStage: window.WindowStage): void {
     hilog.info(DOMAIN, TAG, 'GameAbility onWindowStageCreate');
     windowStage.getMainWindow((err, win) => {
       if (!err && win) {
         AppStorage.setOrCreate('mainWindow', win);
         win.setWindowLayoutFullScreen(true).catch(() => {});
-        win.setWindowSystemBarEnable([]).catch(() => {});
         win.setWindowKeepScreenOn(true).catch(() => {});
-        win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE).catch(() => {});
+        this.enforceLandscapeIfMobile(win);
         try {
           win.on('windowEvent', (ev: window.WindowEventType) => {
             if (ev === window.WindowEventType.WINDOW_ACTIVE) {
+              this.enforceLandscapeIfMobile(win);
               ohosBridge.setWindowFocused(true);
             } else if (ev === window.WindowEventType.WINDOW_INACTIVE ||
                        ev === window.WindowEventType.WINDOW_HIDDEN) {

@@ -41,6 +41,7 @@ static void OnXComponentFrameCB(OH_NativeXComponent* component, uint64_t timesta
 static OH_NativeXComponent* g_native_xc = nullptr;
 static std::mutex g_tsfn_mu;
 static napi_threadsafe_function g_overlay_tsfn = nullptr;
+static napi_threadsafe_function g_quit_tsfn = nullptr;
 static std::atomic<bool> g_overlay_open{false};
 static std::atomic<float> g_last_mouse_x{0.0f};
 static std::atomic<float> g_last_mouse_y{0.0f};
@@ -84,6 +85,14 @@ static void OnGamepadOverlayToggle() {
     std::lock_guard<std::mutex> lk(g_tsfn_mu);
     if (g_overlay_tsfn != nullptr) {
         napi_call_threadsafe_function(g_overlay_tsfn, nullptr, napi_tsfn_nonblocking);
+    }
+}
+
+static void OnUnityQuitRequested() {
+    BLOGI("OnUnityQuitRequested -> dispatching JS terminate callback");
+    std::lock_guard<std::mutex> lk(g_tsfn_mu);
+    if (g_quit_tsfn != nullptr) {
+        napi_call_threadsafe_function(g_quit_tsfn, nullptr, napi_tsfn_nonblocking);
     }
 }
 
@@ -400,6 +409,28 @@ static napi_value RegisterOverlayToggleCallback(napi_env env, napi_callback_info
     return undef;
 }
 
+static napi_value RegisterQuitCallback(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc >= 1) {
+        napi_value res_name = nullptr;
+        napi_create_string_utf8(env, "UnityQuitCallback", NAPI_AUTO_LENGTH, &res_name);
+        std::lock_guard<std::mutex> lk(g_tsfn_mu);
+        if (g_quit_tsfn != nullptr) {
+            napi_release_threadsafe_function(g_quit_tsfn, napi_tsfn_abort);
+            g_quit_tsfn = nullptr;
+        }
+        napi_create_threadsafe_function(env, args[0], nullptr, res_name, 0, 1,
+                                        nullptr, nullptr, nullptr, CallJsOverlayToggle,
+                                        &g_quit_tsfn);
+        BLOGI("Registered Unity quit callback");
+    }
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
 static napi_value GetStatusSummary(napi_env env, napi_callback_info info) {
     (void)info;
     std::string s = unity_host::get_status_summary();
@@ -420,6 +451,7 @@ EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports) {
     ohos_init_log_redirect();
     unity_host::set_cursor_visible_cb(apply_pointer_visible);
+    unity_host::set_quit_cb(OnUnityQuitRequested);
     ohand_register_cursor_cb(on_ohand_cursor_visible);
 
     ohos_gamepad::HostCallbacks gp_cbs;
@@ -442,6 +474,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"setPointerVisible", nullptr, SetPointerVisible, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setFpsCap", nullptr, SetFpsCap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"registerOverlayToggleCallback", nullptr, RegisterOverlayToggleCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"registerQuitCallback", nullptr, RegisterQuitCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getStatusSummary", nullptr, GetStatusSummary, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getStatusJson", nullptr, GetStatusJson, nullptr, nullptr, nullptr, napi_default, nullptr},
     };

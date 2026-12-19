@@ -135,6 +135,10 @@ static const char* map_key_i32(const char* name) {
     if (strcmp(name, "slice-height") == 0) return OH_MD_KEY_VIDEO_SLICE_HEIGHT;
     if (strcmp(name, "rotation-degrees") == 0) return OH_MD_KEY_ROTATION;
     if (strcmp(name, "color-range") == 0) return OH_MD_KEY_RANGE_FLAG;
+    if (strcmp(name, "crop-left") == 0) return OH_MD_KEY_VIDEO_CROP_LEFT;
+    if (strcmp(name, "crop-top") == 0) return OH_MD_KEY_VIDEO_CROP_TOP;
+    if (strcmp(name, "crop-right") == 0) return OH_MD_KEY_VIDEO_CROP_RIGHT;
+    if (strcmp(name, "crop-bottom") == 0) return OH_MD_KEY_VIDEO_CROP_BOTTOM;
     return name;
 }
 
@@ -187,6 +191,26 @@ SHIM_EXPORT bool AMediaFormat_getInt32(void* pf, const char* name, int32_t* out)
         }
         return false;
     }
+    if (strcmp(name, "color-range") == 0) {
+        if (OH_AVFormat_GetIntValue(f->av_fmt, OH_MD_KEY_RANGE_FLAG, &v)) {
+            /* HarmonyOS RANGE_FLAG: 0 = limited, 1 = full; Android COLOR_RANGE: 2 = limited, 1 = full */
+            *out = (v == 1) ? 1 : 2;
+            return true;
+        }
+        return false;
+    }
+    if (strcmp(name, "width") == 0) {
+        if (OH_AVFormat_GetIntValue(f->av_fmt, OH_MD_KEY_VIDEO_PIC_WIDTH, &v) && v > 0) {
+            *out = v;
+            return true;
+        }
+    }
+    if (strcmp(name, "height") == 0) {
+        if (OH_AVFormat_GetIntValue(f->av_fmt, OH_MD_KEY_VIDEO_PIC_HEIGHT, &v) && v > 0) {
+            *out = v;
+            return true;
+        }
+    }
     if (OH_AVFormat_GetIntValue(f->av_fmt, key, &v)) {
         *out = v;
         return true;
@@ -203,6 +227,11 @@ SHIM_EXPORT bool AMediaFormat_getInt32(void* pf, const char* name, int32_t* out)
         double d = 0.0;
         if (OH_AVFormat_GetDoubleValue(f->av_fmt, OH_MD_KEY_FRAME_RATE, &d) && d > 0.0) {
             *out = static_cast<int32_t>(d + 0.5);
+            return true;
+        }
+        float fv = 0.0f;
+        if (OH_AVFormat_GetFloatValue(f->av_fmt, OH_MD_KEY_FRAME_RATE, &fv) && fv > 0.0f) {
+            *out = static_cast<int32_t>(fv + 0.5f);
             return true;
         }
     }
@@ -583,13 +612,24 @@ SHIM_EXPORT int AMediaExtractor_seekTo(void* pex, int64_t timeUs, int mode) {
     OH_AVSeekMode oh_mode = SEEK_MODE_PREVIOUS_SYNC;
     if (mode == 1) oh_mode = SEEK_MODE_NEXT_SYNC;
     else if (mode == 2) oh_mode = SEEK_MODE_CLOSEST_SYNC;
-    OH_AVErrCode err = OH_AVDemuxer_SeekToTime(ex->demuxer, timeUs / 1000, oh_mode);
-    if (err != AV_ERR_OK) return -1;
+    int64_t target_ms = timeUs > 0 ? (timeUs / 1000) : 0;
+    OH_AVErrCode err = OH_AVDemuxer_SeekToTime(ex->demuxer, target_ms, oh_mode);
+    if (err != AV_ERR_OK && oh_mode != SEEK_MODE_PREVIOUS_SYNC) {
+        MLOGW("SeekToTime(ms=%{public}lld, mode=%{public}d) -> %{public}d; retrying PREVIOUS_SYNC",
+              (long long)target_ms, (int)oh_mode, (int)err);
+        err = OH_AVDemuxer_SeekToTime(ex->demuxer, target_ms, SEEK_MODE_PREVIOUS_SYNC);
+    }
+    if (err != AV_ERR_OK) {
+        MLOGW("SeekToTime(ms=%{public}lld) failed: %{public}d", (long long)target_ms, (int)err);
+        return -1;
+    }
     for (auto& tc : ex->tracks) {
         tc.has_sample = false;
         tc.eos = false;
     }
     extractor_pick_earliest(ex);
+    MLOGI("SeekTo(timeUs=%{public}lld, mode=%{public}d) -> ok (cur_track=%{public}d)",
+          (long long)timeUs, mode, ex->current_track);
     return AMEDIA_OK;
 }
 
@@ -622,6 +662,8 @@ struct AMediaCodec {
     // Video sync current buffers
     std::unordered_map<uint32_t, OH_AVBuffer*> v_in_bufs;
     std::unordered_map<uint32_t, OH_AVBuffer*> v_out_bufs;
+    int32_t logged_ofmt{0};
+    int32_t logged_qerr{0};
 };
 
 static void acodec_on_error(OH_AVCodec* c, int32_t err, void* ud) {
@@ -815,6 +857,7 @@ SHIM_EXPORT int AMediaCodec_setOutputSurface(void* pc, void* surf) {
 SHIM_EXPORT int AMediaCodec_start(void* pc) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
     if (!mc || !mc->codec) return -1;
+    if (mc->started) return AMEDIA_OK;
     OH_AVErrCode err = mc->is_video ? OH_VideoDecoder_Start(mc->codec)
                                     : OH_AudioCodec_Start(mc->codec);
     if (err != AV_ERR_OK) {
@@ -828,8 +871,19 @@ SHIM_EXPORT int AMediaCodec_start(void* pc) {
 SHIM_EXPORT int AMediaCodec_stop(void* pc) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
     if (!mc || !mc->codec) return AMEDIA_OK;
-    if (mc->is_video) OH_VideoDecoder_Stop(mc->codec);
-    else OH_AudioCodec_Stop(mc->codec);
+    if (mc->is_video) {
+        OH_VideoDecoder_Stop(mc->codec);
+        mc->v_in_bufs.clear();
+        mc->v_out_bufs.clear();
+    } else {
+        OH_AudioCodec_Stop(mc->codec);
+        std::lock_guard<std::mutex> lk(mc->mu);
+        mc->audio_in_q.clear();
+        mc->audio_out_q.clear();
+        mc->active_in_buf.clear();
+        mc->active_out_buf.clear();
+        mc->stream_changed_pending = false;
+    }
     mc->started = false;
     return AMEDIA_OK;
 }
@@ -838,18 +892,45 @@ SHIM_EXPORT int AMediaCodec_flush(void* pc) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
     if (!mc || !mc->codec) return AMEDIA_OK;
     if (mc->is_video) {
-        OH_VideoDecoder_Flush(mc->codec);
+        OH_AVErrCode ferr = OH_VideoDecoder_Flush(mc->codec);
         mc->v_in_bufs.clear();
         mc->v_out_bufs.clear();
+        /*
+         * HarmonyOS AVCodec transitions Executing/Running -> Flushed on Flush()
+         * and will not accept/produce buffers until Start() is called again.
+         * Android AMediaCodec_flush() keeps the codec running immediately.
+         */
+        OH_AVErrCode serr = AV_ERR_OK;
+        if (mc->started && ferr == AV_ERR_OK) {
+            serr = OH_VideoDecoder_Start(mc->codec);
+            if (serr != AV_ERR_OK) {
+                mc->started = false;
+            }
+        }
+        MLOGI("AMediaCodec_flush(video, mime=%{public}s) flush=%{public}d restart=%{public}d",
+              mc->mime.c_str(), (int)ferr, (int)serr);
+        return (ferr == AV_ERR_OK && serr == AV_ERR_OK) ? AMEDIA_OK : -1;
     } else {
-        OH_AudioCodec_Flush(mc->codec);
-        std::lock_guard<std::mutex> lk(mc->mu);
-        mc->audio_in_q.clear();
-        mc->audio_out_q.clear();
-        mc->active_in_buf.clear();
-        mc->active_out_buf.clear();
+        OH_AVErrCode ferr = OH_AudioCodec_Flush(mc->codec);
+        {
+            std::lock_guard<std::mutex> lk(mc->mu);
+            mc->audio_in_q.clear();
+            mc->audio_out_q.clear();
+            mc->active_in_buf.clear();
+            mc->active_out_buf.clear();
+            mc->stream_changed_pending = false;
+        }
+        OH_AVErrCode serr = AV_ERR_OK;
+        if (mc->started && ferr == AV_ERR_OK) {
+            serr = OH_AudioCodec_Start(mc->codec);
+            if (serr != AV_ERR_OK) {
+                mc->started = false;
+            }
+        }
+        MLOGI("AMediaCodec_flush(audio, mime=%{public}s) flush=%{public}d restart=%{public}d",
+              mc->mime.c_str(), (int)ferr, (int)serr);
+        return (ferr == AV_ERR_OK && serr == AV_ERR_OK) ? AMEDIA_OK : -1;
     }
-    return AMEDIA_OK;
 }
 
 SHIM_EXPORT ssize_t AMediaCodec_dequeueInputBuffer(void* pc, int64_t timeoutUs) {
@@ -864,6 +945,10 @@ SHIM_EXPORT ssize_t AMediaCodec_dequeueInputBuffer(void* pc, int64_t timeoutUs) 
                 mc->v_in_bufs[idx] = b;
                 return static_cast<ssize_t>(idx);
             }
+        } else if (err != AV_ERR_TRY_AGAIN_LATER && mc->logged_qerr < 8) {
+            mc->logged_qerr++;
+            MLOGW("OH_VideoDecoder_QueryInputBuffer(%{public}s) err=%{public}d",
+                  mc->mime.c_str(), (int)err);
         }
         return AMEDIA_INFO_TRY_AGAIN_LATER;
     } else {
@@ -953,7 +1038,14 @@ SHIM_EXPORT ssize_t AMediaCodec_dequeueOutputBuffer(void* pc, void* pinfo, int64
             mc->format_emitted = true;
             return AMEDIA_INFO_OUTPUT_FORMAT_CHANGED;
         }
-        if (err != AV_ERR_OK) return AMEDIA_INFO_TRY_AGAIN_LATER;
+        if (err != AV_ERR_OK) {
+            if (err != AV_ERR_TRY_AGAIN_LATER && mc->logged_qerr < 8) {
+                mc->logged_qerr++;
+                MLOGW("OH_VideoDecoder_QueryOutputBuffer(%{public}s) err=%{public}d",
+                      mc->mime.c_str(), (int)err);
+            }
+            return AMEDIA_INFO_TRY_AGAIN_LATER;
+        }
 
         OH_AVBuffer* b = OH_VideoDecoder_GetOutputBuffer(mc->codec, idx);
         if (!b) return AMEDIA_INFO_TRY_AGAIN_LATER;
@@ -1039,11 +1131,11 @@ SHIM_EXPORT void* AMediaCodec_getOutputFormat(void* pc) {
     OH_AVFormat* ofmt = mc->is_video ? OH_VideoDecoder_GetOutputDescription(mc->codec)
                                      : OH_AudioCodec_GetOutputDescription(mc->codec);
     if (!ofmt) return nullptr;
-    static std::atomic<int> s_logged_ofmt{0};
-    if (s_logged_ofmt.fetch_add(1) < 4) {
+    if (mc->logged_ofmt < 2) {
+        mc->logged_ofmt++;
         const char* dump = OH_AVFormat_DumpInfo(ofmt);
-        OH_LOG_INFO(LOG_APP, "[OHOSMedia] getOutputFormat(is_video=%{public}d): %{public}s",
-                    mc->is_video ? 1 : 0, dump ? dump : "(null)");
+        MLOGI("getOutputFormat(is_video=%{public}d, mime=%{public}s): %{public}s",
+              mc->is_video ? 1 : 0, mc->mime.c_str(), dump ? dump : "(null)");
     }
     AMediaFormat* wrap = wrap_avformat_copy(ofmt);
     if (wrap) {

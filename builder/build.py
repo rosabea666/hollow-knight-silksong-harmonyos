@@ -29,8 +29,13 @@ import setup_tools  # noqa: E402
 import stage_hsp_packs  # noqa: E402
 
 
-def merge_entrypoints(base_json: Path, user_mods_dir: Path, out_json: Path) -> Path:
-    """Merge built-in `patches/entrypoints.json` with any optional `mods/csharp/*entrypoints.json`."""
+def merge_entrypoints(
+    base_json: Path,
+    user_mods_dir: Path,
+    out_json: Path,
+    bepinex_enabled: bool = False,
+) -> Path:
+    """Merge built-in `patches/entrypoints.json`, optional `mods/csharp/*entrypoints.json`, and BepInEx Chainloader."""
     base = json.loads(base_json.read_text(encoding="utf-8"))
     entries = list(base.get("entryPoints", []))
     extra_files = sorted(user_mods_dir.rglob("*entrypoints.json")) if user_mods_dir.is_dir() else []
@@ -38,13 +43,47 @@ def merge_entrypoints(base_json: Path, user_mods_dir: Path, out_json: Path) -> P
     for ef in extra_files:
         data = json.loads(ef.read_text(encoding="utf-8"))
         for ep in data.get("entryPoints", []):
-            entries.append(ep)
+            ep_copy = dict(ep)
+            ep_copy.setdefault("assemblyName", "SilksongUserMods")
+            entries.append(ep_copy)
             added += 1
+    if bepinex_enabled:
+        entries.append(
+            {
+                "assemblyName": "BepInEx",
+                "nameSpace": "BepInEx.Bootstrap",
+                "className": "Chainloader",
+                "methodName": "Start",
+                "loadTypes": 2,
+            }
+        )
+        print("[build] Registered BepInEx.Bootstrap.Chainloader.Start (AfterAssembliesLoaded) in RuntimeInitializeOnLoads")
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps({"entryPoints": entries}, indent=2) + "\n", encoding="utf-8")
     if added > 0:
         print(f"[build] Merged {added} user C# mod entrypoint(s) from {len(extra_files)} file(s) -> {out_json}")
     return out_json
+
+
+def collect_extra_assemblies(patched_dir: Path, woven_manifest: Path) -> tuple[list[str], bool]:
+    extra: list[str] = ["SilksongIo.dll", "SilksongPatches.dll"]
+    if (patched_dir / "SilksongUserMods.dll").is_file():
+        extra.append("SilksongUserMods.dll")
+    prebuilt_manifest = REPO_ROOT / "build" / "patch_work" / "user_prebuilt_dlls.txt"
+    if prebuilt_manifest.is_file():
+        for name in prebuilt_manifest.read_text(encoding="utf-8").splitlines():
+            name = name.strip()
+            if name and name not in extra and (patched_dir / name).is_file():
+                extra.append(name)
+
+    bepinex_enabled = False
+    if woven_manifest.is_file():
+        data = json.loads(woven_manifest.read_text(encoding="utf-8"))
+        bepinex_enabled = bool(data.get("bepinex_enabled", False))
+        for name in data.get("extra_assemblies", []):
+            if name and name not in extra:
+                extra.append(name)
+    return extra, bepinex_enabled
 
 
 def build_asset_transcoder() -> Path:
@@ -55,6 +94,57 @@ def build_asset_transcoder() -> Path:
         check=True,
     )
     return dll
+
+
+def write_compiled_mods_manifest(
+    woven_manifest: Path,
+    user_csharp_dir: Path,
+    out_path: Path,
+) -> None:
+    """Write compiled_mods.json into entry resfile so the in-game F10 Mods tab displays PC-woven mods."""
+    bepinex_items: list[dict] = []
+    if woven_manifest.is_file():
+        data = json.loads(woven_manifest.read_text(encoding="utf-8"))
+        if data.get("bepinex_enabled"):
+            for p in data.get("plugins", []):
+                status = str(p.get("Status", "Failed"))
+                issues = [str(x) for x in (p.get("Issues") or [])]
+                unresolved = any("which this build does not have" in x for x in issues)
+                if status == "Failed" or unresolved:
+                    continue
+                asm = str(p.get("Assembly") or "")
+                file_name = str(p.get("File") or (f"{asm}.dll" if asm else ""))
+                bepinex_items.append(
+                    {
+                        "assembly": asm,
+                        "file": file_name,
+                        "name": str(p.get("Name") or asm or file_name),
+                        "version": str(p.get("Version") or ""),
+                        "guid": str(p.get("Guid") or ""),
+                        "status": status,
+                        "patched": int(p.get("Patched") or 0),
+                        "issues": issues,
+                    }
+                )
+
+    csharp_items: list[str] = []
+    if user_csharp_dir.is_dir():
+        for src in sorted(user_csharp_dir.rglob("*.cs")):
+            csharp_items.append(src.relative_to(user_csharp_dir).as_posix())
+        for dll in sorted(user_csharp_dir.glob("*.dll")):
+            csharp_items.append(dll.name)
+
+    payload = {
+        "version": 1,
+        "bepinex": bepinex_items,
+        "csharp": csharp_items,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(
+        f"[build] Wrote compiled_mods.json -> {out_path} "
+        f"(bepinex={len(bepinex_items)}, csharp={len(csharp_items)})"
+    )
 
 
 def pack_data_apk(player_img_dir: Path, out_apk: Path) -> None:
@@ -85,16 +175,26 @@ def main() -> int:
     parser.add_argument("--skip-hap", action="store_true", help="Skip hvigor build")
     parser.add_argument("--deploy", action="store_true", help="Install & launch via scripts/deploy_hdc.py after build")
     parser.add_argument("--clean", action="store_true", help="Clean hvigor build before assembling")
+    parser.add_argument("--check-mods", action="store_true", help="Pre-check mods/bepinex/*.dll compatibility with ModWeaver and exit (~5s)")
+    parser.add_argument("--no-bepinex-mods", action="store_true", help="Build clean without weaving mods/bepinex/*.dll")
+    parser.add_argument("--strict-mods", action="store_true", help="Abort build before IL2CPP if any BepInEx mod fails weaving")
     parser.add_argument("--setup-tools", action="store_true", help="Auto-download astcenc (and DepotDownloader if --fetch-depot) when missing")
     parser.add_argument("--fetch-depot", action="store_true", help="Invoke builder/fetch_depot.py to download/update Linux Depot 1030303 first")
     parser.add_argument("--steam-user", help="Steam username for --fetch-depot")
     parser.add_argument("--steam-qr", action="store_true", help="Use Steam Mobile QR login for --fetch-depot")
     parser.add_argument("--depot-dir", type=Path, help="Optional output directory for --fetch-depot")
     parser.add_argument("--astcenc", type=Path, default=None, help="Explicit path to astcenc binary (auto-detected if omitted)")
+    parser.add_argument("--astc-block", default="4x4", choices=["4x4", "5x5", "6x6", "8x8"], help="ASTC block size (4x4=lossless-grade default, 5x5/6x6=smaller storage)")
+    parser.add_argument("--astc-quality", default="medium", choices=["fast", "medium", "thorough"], help="astcenc quality preset")
+    parser.add_argument("--bundle-compression", default="lz4", choices=["lz4", "none", "lzma"], help="UnityFS bundle compression (lz4 halves storage with zero visual loss)")
     parser.add_argument("--catalog-root", default="/data/storage/el2/base/haps/entry/files/aa")
     parser.add_argument("--num-packs", type=int, default=6)
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     args = parser.parse_args()
+
+    if args.check_mods:
+        proc = subprocess.run([sys.executable, str(REPO_ROOT / "builder" / "check_bepinex_mods.py")])
+        return proc.returncode
 
     if args.fetch_depot:
         if args.setup_tools:
@@ -131,15 +231,28 @@ def main() -> int:
                 "--aa-dst", str(REPO_ROOT / "build" / "staged_aa"),
                 "--cache", str(cache_dir),
                 "--astcenc", str(astcenc_path),
+                "--astc-block", args.astc_block,
+                "--astc-quality", args.astc_quality,
+                "--bundle-compression", args.bundle_compression,
             ],
             check=True,
         )
 
     if not args.skip_il2cpp:
         il2cpp_cmd = [sys.executable, str(REPO_ROOT / "builder" / "build_il2cpp.py"), "--jobs", str(args.jobs)]
+        if args.no_bepinex_mods:
+            il2cpp_cmd.append("--no-bepinex-mods")
+        if args.strict_mods:
+            il2cpp_cmd.append("--strict-mods")
         if not args.skip_hap:
             il2cpp_cmd.append("--skip-verify")
         subprocess.run(il2cpp_cmd, check=True)
+
+    extra_assemblies, bepinex_enabled = collect_extra_assemblies(
+        REPO_ROOT / "build" / "patched_assemblies",
+        build_il2cpp.WOVEN_MODS_MANIFEST,
+    )
+    print(f"[build] Extra ScriptingAssemblies ({len(extra_assemblies)}): {', '.join(extra_assemblies)}")
 
     android_res = (
         env["unity_dir"] / "Data" / "PlaybackEngines" / "AndroidPlayer" / "Data" / "Resources" / "unity default resources"
@@ -148,6 +261,7 @@ def main() -> int:
         REPO_ROOT / "patches" / "entrypoints.json",
         REPO_ROOT / "mods" / "csharp",
         REPO_ROOT / "build" / "merged_entrypoints.json",
+        bepinex_enabled=bepinex_enabled,
     )
     player_img = REPO_ROOT / "build" / "player_image"
     subprocess.run(
@@ -160,13 +274,21 @@ def main() -> int:
             "--out-aa", str(player_img / "aa"),
             "--cache", str(cache_dir),
             "--astcenc", str(astcenc_path),
+            "--astc-block", args.astc_block,
+            "--astc-quality", args.astc_quality,
             "--catalog-root", args.catalog_root,
             "--entrypoints", str(merged_ep),
+            "--extra-assemblies", ",".join(extra_assemblies),
         ],
         check=True,
     )
 
     pack_data_apk(player_img, REPO_ROOT / "ohos-shell" / "entry" / "src" / "main" / "resources" / "resfile" / "data.apk")
+    write_compiled_mods_manifest(
+        build_il2cpp.WOVEN_MODS_MANIFEST,
+        REPO_ROOT / "mods" / "csharp",
+        REPO_ROOT / "ohos-shell" / "entry" / "src" / "main" / "resources" / "resfile" / "compiled_mods.json",
+    )
 
     if not args.skip_hsp_stage:
         stage_hsp_packs.stage_packs(

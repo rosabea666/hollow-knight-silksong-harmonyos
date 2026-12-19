@@ -428,7 +428,7 @@ def print_human_report(report: dict[str, Any]) -> None:
         return "[OK]     " if ok else "[FAIL]   "
 
     print("=" * 72)
-    print("Hollow Knight: Silksong HarmonyOS 7 — Environment Check (Phase 0A)")
+    print("Hollow Knight: Silksong HarmonyOS 7 — Environment Readiness Check")
     print("=" * 72)
     print(f"Host OS      : {report['host']['platform']} ({report['host']['machine']})")
     print(f"Repo Root    : {report['host']['repo_root']}")
@@ -472,7 +472,7 @@ def print_human_report(report: dict[str, Any]) -> None:
         print(f"{badge(False)} hdc Channel  : {hdc.get('error') or 'hdc execution failed'}")
     elif not hdc["connected"]:
         print(f"[WARN]    hdc Channel  : {hdc.get('hdc_version')} — no device connected ({hdc.get('raw_output') or 'Empty'})")
-        print("           Action       : Connect MatePad Edge via USB / wireless debugging and authorize USB debugging.")
+        print("           Action       : Connect your HarmonyOS 7 phone/tablet/2in1 via USB and authorize USB debugging.")
     else:
         print(f"{badge(True)} hdc Channel  : {hdc.get('hdc_version')} — {len(hdc['targets'])} target(s) connected")
         for dev in hdc["targets"]:
@@ -503,7 +503,7 @@ def print_human_report(report: dict[str, Any]) -> None:
     print("=" * 72)
     host_ready = report["summary"]["phase0a_host_ready"]
     dev_ready = report["summary"]["device_connected"]
-    print(f"Summary: Phase 0A Host Toolchain = {'READY' if host_ready else 'NOT READY'} | MatePad Edge hdc = {'CONNECTED' if dev_ready else 'NOT CONNECTED'}")
+    print(f"Summary: Host Toolchain = {'READY' if host_ready else 'NOT READY'} | HarmonyOS hdc = {'CONNECTED' if dev_ready else 'NOT CONNECTED'}")
 
 
 def main() -> int:

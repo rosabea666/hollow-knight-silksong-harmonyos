@@ -6,7 +6,8 @@
 | :--- | :--- | :--- | :--- |
 | **启动器 / 面板 / 兼容层更新** | 仅涉及 `entry.hap`（~260 MB） | 仅需 10 秒重编 `entry.hap` | `build_hap.py` + `deploy_hdc.py` |
 | **资产类 Mod**（汉化、贴图、音频、UI、`.bundle`） | 真机 VFS 高优先级覆盖层（`filesDir/mods/`） | **无需重编，免动 9 GiB HSP** | `F10 → 模组管理` 直接导入，重启游戏生效 |
-| **代码类 C# Mod**（玩法修改、钩子、工具脚本） | PC 构建期 `mods/csharp/` 静态编织进 `libil2cpp.so` | 增量编织（仅重装 `entry.hap`） | `build.py --skip-bundles --skip-hsp-stage --only-entry --deploy` |
+| **BepInEx 5 插件 Mod**（Nexus Mods 现成 `.dll`） | PC 构建期 `mods/bepinex/` + `bepinex-shim` + `mod-weaver` 静态织入 `libil2cpp.so` | 增量编织（仅重装 `entry.hap`，约 1 分钟） | `build.py --check-mods` 预检 → `build.py --skip-bundles --skip-hsp-stage --only-entry --deploy` |
+| **自定义 C# 代码 Mod**（手写 `.cs` 脚本） | PC 构建期 `mods/csharp/` 静态编织进 `libil2cpp.so` | 增量编织（仅重装 `entry.hap`） | `build.py --skip-bundles --skip-hsp-stage --only-entry --deploy` |
 | **官方游戏版本升级**（如 `v1.1 → v1.2` / DLC） | ASTC 哈希缓存 + 稳定粘性 HSP 分包 | 仅转码变动 `.bundle`，仅重装脏 HSP | `build.py --fetch-depot --dirty-hsp --deploy` |
 
 ---
@@ -40,12 +41,36 @@
 
 ---
 
-## 二、PC 端静态 C# 代码 Mod（`mods/csharp/`）
+## 二、PC 端静态 BepInEx `.dll` 与 C# 代码 Mod
 
-### 2.1 为什么不能直接放 BepInEx DLL 到平板？
-PC 上常见的 BepInEx / Harmony 插件依赖 Mono JIT 与运行时动态生成 IL/机器码，在 **IL2CPP AOT + HarmonyOS 7 签名沙箱** 上无法动态加载。因此代码类 Mod 必须在 PC 构建期静态编译为 ARM64 机器码并随 `entry.hap` 完成签名。
+### 2.1 为什么 BepInEx 插件需要构建期静态织入？
+PC 上常见的 BepInEx / Harmony 插件依赖 Mono JIT 与运行时动态生成 IL/机器码，在 **IL2CPP AOT + HarmonyOS 7 签名沙箱** 上无法动态加载。本项目集成了移植自 `SilksongAndroid`（MIT）的 **`builder/bepinex_shim/`** 与 **`builder/mod_weaver/`**：在 `il2cpp.exe` 运行前，通过 Mono.Cecil 将插件声明的 Harmony `Prefix`/`Postfix` 补丁**静态织入** `Assembly-CSharp.dll`，并将插件与 `BepInEx.dll`、`0Harmony.dll` 一同 AOT 编译进 `libil2cpp.so` 随 `entry.hap` 签名。
 
-### 2.2 如何使用 `mods/csharp/` 槽位
+### 2.2 直接安装 Nexus Mods 的 BepInEx 5 `.dll` 插件（`mods/bepinex/`）
+1. 将从 Nexus Mods 下载解压得到的插件 `.dll`（或整个插件文件夹，支持子目录）直接放入仓库的 **`mods/bepinex/`** 目录（已被 `.gitignore` 屏蔽）。
+   - 如果压缩包里附带了 `BepInEx.dll`、`0Harmony.dll`、`Mono.Cecil.dll`，织入器会自动跳过它们并使用本项目的静态 Shim，无需手动删。
+2. **先做 5 秒兼容性预检**（不跑 IL2CPP，立即可知每个插件是否完全兼容）：
+   ```powershell
+   python builder/check_bepinex_mods.py
+   # 或指定尚未复制的任意路径：
+   python builder/check_bepinex_mods.py D:\Downloads\SomeMod.dll
+   ```
+   - `Ok`：所有声明的 Harmony 补丁均可静态织入，可直接构建；
+   - `Partial`：插件本体可加载，但其中部分特性（如 `Transpiler`、`Finalizer`、运行时 `Harmony.Patch`）在 AOT 下不会生效，报告会逐条列出；
+   - `Failed`：缺少依赖程序集/类型/成员，将被自动跳过不破坏游戏本体（如需遇错即中止可加 `--strict-mods`）。
+3. **增量织入并仅重装 `entry.hap`**（不动 9 GiB 资产包，依赖 `build/il2cpp_cache` 增量缓存约 1 分钟）：
+   ```powershell
+   python builder/build.py --skip-bundles --skip-hsp-stage --only-entry --deploy
+   ```
+   - 卸载 Mod：从 `mods/bepinex/` 移走或删除对应 `.dll` 后重新执行上述命令即可（或加 `--no-bepinex-mods` 临时打出无 Mod 原版包）。
+   - **游戏内查看与免重编开关**：安装后打开游戏控制面板（`F10` / `LB+RB+Start` / 三指轻点）→ **模组管理**，顶部即列出所有已静态编入的 BepInEx Mod 及其补丁数，并可直接拨动开关启用/禁用（写入沙箱 `bepinex/disabled-assemblies.txt`，重启生效，无需在 PC 重编）。
+   - 配置文件：插件生成的 `.cfg` 位于设备沙箱 `/data/storage/el2/base/haps/entry/files/bepinex/config/`；若同时放入 BepInEx `ConfigurationManager.dll`，游戏内键鼠按 **`F1`** 或手柄同时按下 **`L3+R3`** 即可打开 Mod 参数界面。
+
+> **支持与不支持的能力边界**：
+> - ✅ 支持：`[BepInPlugin]` / `[BepInDependency]`、`BaseUnityPlugin`、`ConfigFile` / `.cfg`、`BepInEx.Logging`、`UnityInput`、`ConfigurationManager`、`[HarmonyPatch]` 特性驱动的 `Prefix`（含 `ref __instance`、`ref __result`、`__state`、返回 `bool` 拦截）与 `Postfix`、`TargetMethod` / `TargetMethods`（静态常量目标）、`AccessTools` / `Traverse`。
+> - ❌ 不支持（IL2CPP AOT 物理限制）：`HarmonyTranspiler`、`HarmonyFinalizer`、`HarmonyReversePatch`、运行时动态调用 `Harmony.Patch(...)`、`System.Reflection.Emit`、`Assembly.LoadFrom(...)`、依赖 Windows 原生 DLL（P/Invoke）的插件。
+
+### 2.3 如何使用自定义 `mods/csharp/` 槽位
 1. 将你的 C# Mod 源码文件（`*.cs`）放入仓库的 **`mods/csharp/`** 目录（该目录内用户文件已被 `.gitignore` 屏蔽，不会污染 Git 仓库）。
    - 编译时会自动引用 `UnityEngine.*`、`Unity.InputSystem.dll`、`Assembly-CSharp.dll` 与 `SilksongPatches.dll`，并定义条件编译宏 `HARMONYOS_SILKSONG_MOD` 与 `UNITY_ANDROID`。
    - 若有预编译的纯托管库（不依赖动态 Emit），也可直接将 `.dll` 放入 `mods/csharp/`。
@@ -109,6 +134,28 @@ python builder/build.py --rebalance-hsp --deploy
 
 ---
 
-## 四、卸载重装前如何保护存档？
+## 四、鸿蒙安装包体积精简与 `resfile` 双份存储机制说明
+
+### 4.1 为什么鸿蒙端体积约为 `.hap + .hsp` 总大小的 2 倍？
+在 HarmonyOS Stage 模型中，放置在 `resources/resfile/` 目录下的文件在 `bm install` 安装时会被系统**解压释放**到 `/data/app/el1/bundle/public/<bundleName>/<module>/resources/resfile/`，同时系统仍保留原始 `.hap` / `.hsp` 归档用于完整性校验与包管理。
+
+| 方案 | 优点 | 缺点 |
+| :--- | :--- | :--- |
+| **HSP `resfile` 双份机制（当前默认）** | 1. 一次 `hdc install` 装完即玩，零手动导入；<br>2. `resourceDir` 原生 POSIX 只读直通，零权限弹窗、零虚拟 FD 风险；<br>3. 卸载应用即自动彻底清理干净；<br>4. 配合粘性分包，改 Mod/补丁只重装 260 MB `entry.hap`。 | 机端 `el1` 同时存原包与解压副本，体积约为包体总和的 ~2 倍。 |
+| **单份沙箱资源模式（`el2/files/aa/`）** | 机端仅保留 1 份原始资产文件，理论上比 `resfile` 少占一半空间。 | 商用机 `hdc` 无法直写 `el2` 沙箱，必须先拷到「文件管理」再在 App 内二次导入并手动删临时文件，导入期间仍需 2 倍临时空间，且体验繁琐。 |
+
+### 4.2 本项目如何实现“保留一键装包 + 体积直降 65%”？
+本项目在 `AssetTranscoder` 中默认启用了 **UnityFS 原生分块 `LZ4` 压缩**（`--bundle-compression lz4`，**零画质损失**，且降低 UFS 闪存读取 I/O）：
+
+| 构建档位 | 命令参数 | 7 包总大小（`entry.hap` + 6 HSP） | 鸿蒙实机总占用（含双份） | 画质影响 |
+| :--- | :--- | :--- | :--- | :--- |
+| 旧版未压缩（已弃用） | `--bundle-compression none` | `~9.33 GiB` | `~19.9 GB` | 无损 |
+| **`LZ4 + ASTC 4x4`（当前默认）** | 默认（无需参数） | **`~3.18 GiB`** | **`~7.0 GB`** | **零画质损失** |
+| `LZ4 + ASTC 5x5`（平衡瘦身） | `--astc-block 5x5 --rebalance-hsp` | `~2.4–2.6 GiB` | `~5.3–5.8 GB` | 肉眼几乎无差别 |
+| `LZ4 + ASTC 6x6`（极致瘦身） | `--astc-block 6x6 --rebalance-hsp` | `~2.0–2.3 GiB` | `~4.5–5.1 GB` | 手机小屏观感依然清晰 |
+
+---
+
+## 五、卸载重装前如何保护存档？
 
 覆盖安装（`hdc install -r` / `deploy_hdc.py`）**不会**清除沙箱存档；但如果你需要彻底卸载重装（例如更换签名证书），请务必先在游戏内按 **`F10` → 存档管理 → 导出全量备份 (`.zip`)** 到平板本地「文件管理」，重装后再一键导入还原。

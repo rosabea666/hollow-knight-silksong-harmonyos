@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -21,6 +22,10 @@ sys.path.insert(0, str(REPO_ROOT / "builder" / "patch_assemblies"))
 
 import compile_patches  # noqa: E402
 import patchelf_relink  # noqa: E402
+
+WOVEN_MODS_MANIFEST = REPO_ROOT / "build" / "woven_mod_assemblies.json"
+MOD_WEAVER_REPORT = REPO_ROOT / "build" / "mod_weaver_report.json"
+BEPINEX_MODS_DIR = REPO_ROOT / "mods" / "bepinex"
 
 
 def load_dotenv(env_path: Path) -> dict[str, str]:
@@ -72,7 +77,139 @@ def ensure_patcher_built() -> Path:
     return dll
 
 
-def stage_assemblies(game_dir: Path, unity_dir: Path, patched_dir: Path, asm_dir: Path) -> list[Path]:
+def ensure_mod_weaver_built() -> Path:
+    csproj = REPO_ROOT / "builder" / "mod_weaver" / "ModWeaver.csproj"
+    dll = csproj.parent / "bin" / "Release" / "net10.0" / "ModWeaver.dll"
+    subprocess.run(
+        ["dotnet", "build", str(csproj), "-c", "Release", "--nologo", "-v", "minimal", "-nodeReuse:false", "-p:UseSharedCompilation=false"],
+        check=True,
+    )
+    if not dll.is_file():
+        raise FileNotFoundError(f"ModWeaver.dll not produced at {dll}")
+    return dll
+
+
+def discover_bepinex_mod_dlls(mods_dir: Path = BEPINEX_MODS_DIR) -> list[Path]:
+    if not mods_dir.is_dir():
+        return []
+    found: list[Path] = []
+    for p in mods_dir.rglob("*.dll"):
+        if not p.is_file():
+            continue
+        rel_parts = p.relative_to(mods_dir).parts
+        if any(part.startswith(".") for part in rel_parts):
+            continue
+        found.append(p)
+    found.sort(key=lambda x: x.relative_to(mods_dir).as_posix().lower())
+    return found
+
+
+def weave_bepinex_mods(
+    game_dir: Path,
+    unity_dir: Path,
+    patched_dir: Path,
+    asm_dir: Path,
+    mod_dlls: list[Path],
+    report_path: Path = MOD_WEAVER_REPORT,
+    force_shims: bool = False,
+    strict_mods: bool = False,
+) -> dict:
+    if not mod_dlls:
+        return {
+            "bepinex_enabled": False,
+            "extra_assemblies": [],
+            "plugins": [],
+            "failed_count": 0,
+        }
+
+    bepinex_dll, harmony_dll = compile_patches.compile_bepinex_shims(
+        game_dir,
+        unity_dir,
+        REPO_ROOT / "build" / "bepinex_shims",
+        input_system_dll=patched_dir / "Unity.InputSystem.dll",
+        force=force_shims,
+    )
+    shutil.copy2(bepinex_dll, asm_dir / "BepInEx.dll")
+    shutil.copy2(harmony_dll, asm_dir / "0Harmony.dll")
+
+    weaver_dll = ensure_mod_weaver_built()
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = ["dotnet", str(weaver_dll), "weave", "--assemblies", str(asm_dir), "--report", str(report_path)]
+    for dll in mod_dlls:
+        cmd.extend(["--mod", str(dll.resolve())])
+
+    print(f"[build_il2cpp] Weaving {len(mod_dlls)} BepInEx DLL(s) with ModWeaver...")
+    subprocess.run(cmd, check=True)
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    plugins = report.get("plugins", [])
+
+    surviving_assemblies: list[str] = []
+    failed_plugins: list[dict] = []
+    for p in plugins:
+        status = p.get("Status", "Failed")
+        issues = p.get("Issues") or []
+        unresolved = any("which this build does not have" in str(i) for i in issues)
+        is_failed = (status == "Failed") or unresolved
+        name = p.get("Name") or p.get("Assembly") or p.get("File")
+        ver = p.get("Version") or ""
+        guid = p.get("Guid") or ""
+        patched_cnt = p.get("Patched", 0)
+        label = f"{name} {ver}".strip() + (f" [{guid}]" if guid else "")
+        print(f"  [mod-weaver] {p.get('File')}: {status} | {label} | patches={patched_cnt}")
+        for issue in issues:
+            print(f"    - {issue}")
+        if is_failed:
+            failed_plugins.append(p)
+        else:
+            asm_name = p.get("Assembly")
+            if asm_name:
+                dll_name = f"{asm_name}.dll"
+                if dll_name not in surviving_assemblies:
+                    surviving_assemblies.append(dll_name)
+
+    if strict_mods and failed_plugins:
+        bad_names = ", ".join(str(p.get("File")) for p in failed_plugins)
+        raise RuntimeError(f"ModWeaver rejected {len(failed_plugins)} mod(s) under --strict-mods: {bad_names}")
+
+    if not surviving_assemblies:
+        # Clean out shims if every input DLL failed or was skipped (e.g. only BepInEx.dll dropped)
+        for shim_name in ("BepInEx.dll", "0Harmony.dll"):
+            sp = asm_dir / shim_name
+            if sp.is_file():
+                sp.unlink()
+        print("[build_il2cpp] No surviving BepInEx plugins woven; continuing with clean game assemblies.")
+        return {
+            "bepinex_enabled": False,
+            "extra_assemblies": [],
+            "plugins": plugins,
+            "failed_count": len(failed_plugins),
+            "report_path": str(report_path),
+        }
+
+    extra_assemblies = ["BepInEx.dll", "0Harmony.dll", *surviving_assemblies]
+    print(
+        f"[build_il2cpp] BepInEx static weave ready: {len(surviving_assemblies)} plugin(s) woven, "
+        f"{len(failed_plugins)} failed (report: {report_path})"
+    )
+    return {
+        "bepinex_enabled": True,
+        "extra_assemblies": extra_assemblies,
+        "plugins": plugins,
+        "failed_count": len(failed_plugins),
+        "report_path": str(report_path),
+    }
+
+
+def stage_assemblies(
+    game_dir: Path,
+    unity_dir: Path,
+    patched_dir: Path,
+    asm_dir: Path,
+    enable_bepinex_mods: bool = True,
+    force_shims: bool = False,
+    strict_mods: bool = False,
+) -> list[Path]:
     data_dir = find_data_dir(game_dir)
     managed_dir = data_dir / "Managed"
     bcl_dir = unity_dir / "Data" / "MonoBleedingEdge" / "lib" / "mono" / "unityaot-linux"
@@ -110,6 +247,20 @@ def stage_assemblies(game_dir: Path, unity_dir: Path, patched_dir: Path, asm_dir
     io_dll = asm_dir / "SilksongIo.dll"
     subprocess.run(["dotnet", str(patcher_dll), "redirect-file-replace", str(ac_dll), str(io_dll)], check=True)
     subprocess.run(["dotnet", str(patcher_dll), "weave-builtin", str(asm_dir)], check=True)
+
+    mod_dlls = discover_bepinex_mod_dlls() if enable_bepinex_mods else []
+    woven_info = weave_bepinex_mods(
+        game_dir,
+        unity_dir,
+        patched_dir,
+        asm_dir,
+        mod_dlls,
+        report_path=MOD_WEAVER_REPORT,
+        force_shims=force_shims,
+        strict_mods=strict_mods,
+    )
+    WOVEN_MODS_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+    WOVEN_MODS_MANIFEST.write_text(json.dumps(woven_info, indent=2) + "\n", encoding="utf-8")
 
     return sorted(asm_dir.glob("*.dll"))
 
@@ -327,6 +478,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Compile Silksong Managed -> libil2cpp.so and relink for HarmonyOS Route B.")
     parser.add_argument("--force-patches", action="store_true")
     parser.add_argument("--force-convert", action="store_true")
+    parser.add_argument("--no-bepinex-mods", action="store_true", help="Ignore mods/bepinex/*.dll during this build")
+    parser.add_argument("--strict-mods", action="store_true", help="Abort build before IL2CPP if any BepInEx mod fails weaving")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     parser.add_argument("--skip-verify", action="store_true", help="Skip symbol closure check (run after hvigor builds native-shim)")
     args = parser.parse_args()
@@ -335,7 +488,15 @@ def main() -> int:
     patched_dir = compile_patches.compile_all(env["game_dir"], env["unity_dir"], REPO_ROOT / "build" / "patched_assemblies", force=args.force_patches)
 
     asm_dir = REPO_ROOT / "build" / "il2cpp_asm"
-    dlls = stage_assemblies(env["game_dir"], env["unity_dir"], patched_dir, asm_dir)
+    dlls = stage_assemblies(
+        env["game_dir"],
+        env["unity_dir"],
+        patched_dir,
+        asm_dir,
+        enable_bepinex_mods=not args.no_bepinex_mods,
+        force_shims=args.force_patches,
+        strict_mods=args.strict_mods,
+    )
 
     il2cpp_exe = env["unity_dir"] / "Data" / "il2cpp" / "build" / "deploy" / "il2cpp.exe"
     cpp_dir = REPO_ROOT / "build" / "il2cpp_cpp"
