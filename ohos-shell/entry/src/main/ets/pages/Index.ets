@@ -354,6 +354,23 @@ struct Index {
     }
   }
 
+  private async applySystemBarsHidden(win: window.Window, hide: boolean): Promise<void> {
+    if (hide) {
+      try {
+        win.setWindowBackgroundColor('#000000');
+      } catch (_e) {
+        // Ignore on unsupported window states.
+      }
+      await win.setSpecificSystemBarEnabled('status', false, false).catch(() => {});
+      await win.setSpecificSystemBarEnabled('navigation', false, false).catch(() => {});
+      await win.setSpecificSystemBarEnabled('navigationIndicator', false, false).catch(() => {});
+    } else {
+      await win.setSpecificSystemBarEnabled('status', true, false).catch(() => {});
+      await win.setSpecificSystemBarEnabled('navigation', true, false).catch(() => {});
+      await win.setSpecificSystemBarEnabled('navigationIndicator', true, false).catch(() => {});
+    }
+  }
+
   private async toggleFullscreen(): Promise<void> {
     const ctx = this.getHostContext();
     let win = this.getMainWindowSync();
@@ -378,18 +395,19 @@ struct Index {
           return;
         } catch (_err) {
           await win.setWindowLayoutFullScreen(false);
-          await win.setWindowSystemBarEnable(['status', 'navigation']);
+          await this.applySystemBarsHidden(win, false);
           this.isFullscreen = false;
           return;
         }
       } else {
         try {
           await win.maximize(window.MaximizePresentation.ENTER_IMMERSIVE);
+          await this.applySystemBarsHidden(win, true);
           this.isFullscreen = true;
           return;
         } catch (_err) {
           await win.setWindowLayoutFullScreen(true);
-          await win.setWindowSystemBarEnable([]);
+          await this.applySystemBarsHidden(win, true);
           this.isFullscreen = true;
           return;
         }
@@ -1289,8 +1307,12 @@ struct Index {
         type: XComponentType.SURFACE,
         libraryname: 'ohos_bridge'
       })
-        .width('100%')
-        .height('100%')
+        .width(LayoutPolicy.matchParent)
+        .height(LayoutPolicy.matchParent)
+        .backgroundColor('#000000')
+        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
         .focusable(true)
         .defaultFocus(true)
         .parallelGesture(
@@ -1395,9 +1417,12 @@ struct Index {
         })
       }
     }
-    .width('100%')
-    .height('100%')
+    .width(LayoutPolicy.matchParent)
+    .height(LayoutPolicy.matchParent)
     .backgroundColor('#000000')
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
+    .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+      [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
     .onKeyPreIme((event: KeyEvent): boolean => {
       return this.handleGameKey(event);
     })

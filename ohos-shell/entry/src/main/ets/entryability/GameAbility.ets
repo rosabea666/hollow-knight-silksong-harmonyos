@@ -91,26 +91,46 @@ export default class GameAbility extends UIAbility {
     }
   }
 
-  private enforceLandscapeIfMobile(win: window.Window): void {
+  private async applyImmersiveWindow(win: window.Window, afterContentLoaded: boolean): Promise<void> {
     const dt = (deviceInfo.deviceType || '').toLowerCase();
-    if (dt === 'phone' || dt === 'tablet') {
-      win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE).catch(() => {});
-      win.setWindowSystemBarEnable([]).catch(() => {});
+    const isMobile = (dt === 'phone' || dt === 'tablet');
+    if (isMobile) {
+      await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE).catch(() => {});
     }
+    await win.setWindowLayoutFullScreen(true).catch(() => {});
+    await win.setWindowKeepScreenOn(true).catch(() => {});
+    if (afterContentLoaded) {
+      try {
+        win.setWindowBackgroundColor('#000000');
+      } catch (_e) {
+        // Ignore on window modes that do not allow background color override.
+      }
+    }
+    // Call setSpecificSystemBarEnabled sequentially after setWindowLayoutFullScreen resolves
+    // so status bar, 3-button nav bar, and bottom navigationIndicator pill all hide reliably.
+    await win.setSpecificSystemBarEnabled('status', false, false).catch(() => {});
+    await win.setSpecificSystemBarEnabled('navigation', false, false).catch(() => {});
+    await win.setSpecificSystemBarEnabled('navigationIndicator', false, false).catch(() => {});
+    await win.setWindowSystemBarProperties({
+      statusBarColor: '#000000',
+      navigationBarColor: '#000000',
+      statusBarContentColor: '#FFFFFF',
+      navigationBarContentColor: '#FFFFFF',
+    }).catch(() => {});
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     hilog.info(DOMAIN, TAG, 'GameAbility onWindowStageCreate');
+    let cachedWin: window.Window | undefined = undefined;
     windowStage.getMainWindow((err, win) => {
       if (!err && win) {
+        cachedWin = win;
         AppStorage.setOrCreate('mainWindow', win);
-        win.setWindowLayoutFullScreen(true).catch(() => {});
-        win.setWindowKeepScreenOn(true).catch(() => {});
-        this.enforceLandscapeIfMobile(win);
+        void this.applyImmersiveWindow(win, false);
         try {
           win.on('windowEvent', (ev: window.WindowEventType) => {
             if (ev === window.WindowEventType.WINDOW_ACTIVE) {
-              this.enforceLandscapeIfMobile(win);
+              void this.applyImmersiveWindow(win, true);
               ohosBridge.setWindowFocused(true);
             } else if (ev === window.WindowEventType.WINDOW_INACTIVE ||
                        ev === window.WindowEventType.WINDOW_HIDDEN) {
@@ -125,6 +145,17 @@ export default class GameAbility extends UIAbility {
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, TAG, 'Failed to load Index: %{public}s', JSON.stringify(err));
+        return;
+      }
+      if (cachedWin) {
+        void this.applyImmersiveWindow(cachedWin, true);
+      } else {
+        windowStage.getMainWindow((wErr, win) => {
+          if (!wErr && win) {
+            AppStorage.setOrCreate('mainWindow', win);
+            void this.applyImmersiveWindow(win, true);
+          }
+        });
       }
     });
   }
