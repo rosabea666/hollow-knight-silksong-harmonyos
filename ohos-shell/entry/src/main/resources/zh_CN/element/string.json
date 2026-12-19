@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "空洞骑士：丝之歌 HarmonyOS 7 启动壳"
+    },
+    {
+      "name": "GameAbility_desc",
+      "value": "空洞骑士：丝之歌直启窗口"
+    },
+    {
+      "name": "GameAbility_label",
+      "value": "空洞骑士：丝之歌"
+    }
+  ]
+}

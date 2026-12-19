@@ -1,0 +1,13 @@
+{
+  "module": {
+    "name": "assets_pack_3",
+    "type": "shared",
+    "description": "$string:shared_desc",
+    "deviceTypes": [
+      "2in1",
+      "tablet"
+    ],
+    "deliveryWithInstall": true,
+    "pages": "$profile:main_pages"
+  }
+}

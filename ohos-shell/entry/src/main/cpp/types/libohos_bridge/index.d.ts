@@ -1,0 +1,12 @@
+export const setSandboxPaths: (resDir: string, filesDir: string) => void;
+export const setAssetPackDirs: (packDirs: Array<string>) => void;
+export const onPause: () => void;
+export const onResume: () => void;
+export const onKeyEvent: (action: number, keyCode: number, repeatCount?: number) => void;
+export const setOverlayOpen: (open: boolean) => void;
+export const setWindowFocused: (focused: boolean) => void;
+export const setPointerVisible: (visible: boolean) => void;
+export const setFpsCap: (fps: number) => void;
+export const registerOverlayToggleCallback: (cb: () => void) => void;
+export const getStatusSummary: () => string;
+export const getStatusJson: () => string;

@@ -1,0 +1,1214 @@
+{
+  "unity_editor_dir": "C:\\Program Files\\Unity\\Hub\\Editor\\6000.0.61f1\\Editor",
+  "ohos_sysroot_libs_checked": {
+    "libc.so": 1592,
+    "libz.so": 95,
+    "libvulkan.so": 248,
+    "libEGL.so": 53,
+    "libGLESv3.so": 360
+  },
+  "binaries": {
+    "libmain.so": {
+      "file": "C:\\Program Files\\Unity\\Hub\\Editor\\6000.0.61f1\\Editor\\Data\\PlaybackEngines\\AndroidPlayer\\Variations\\il2cpp\\Release\\Libs\\arm64-v8a\\libmain.so",
+      "size_bytes": 6696,
+      "dynamic": {
+        "soname": "libmain.so",
+        "dt_needed": [
+          "liblog.so",
+          "libm.so",
+          "libdl.so",
+          "libc.so"
+        ],
+        "has_verneed": true,
+        "verneeds": {
+          "libdl.so": [
+            "LIBC"
+          ],
+          "libc.so": [
+            "LIBC"
+          ]
+        },
+        "flags": [
+          "0x000000000000001e (FLAGS)        BIND_NOW",
+          "0x000000006ffffffb (FLAGS_1)      NOW"
+        ],
+        "load_alignments_hex": [
+          "0x4000"
+        ]
+      },
+      "undefined_total": 12,
+      "present_in_ohos_libc_by_name_count": 11,
+      "missing_from_ohos_sysroot_count": 1,
+      "by_category_counts": {
+        "bionic_libc": 10,
+        "cpp_runtime_unwind": 2
+      },
+      "abi_risk_groups": {
+        "ABI_DLFCN": {
+          "count": 4,
+          "symbols": [
+            "dlclose",
+            "dlerror",
+            "dlopen",
+            "dlsym"
+          ]
+        },
+        "BIONIC_FORTIFY_CHK": {
+          "count": 1,
+          "symbols": [
+            "__stack_chk_fail"
+          ]
+        }
+      },
+      "missing_from_ohos_sysroot": [
+        {
+          "name": "__register_atfork",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": ""
+        }
+      ],
+      "jni_exports": [
+        "JNI_OnLoad"
+      ],
+      "exported_symbol_count": 1,
+      "jni_strings": {
+        "unity_player_classes_count": 1,
+        "unity_player_classes": [
+          "com/unity3d/player/NativeLoader"
+        ],
+        "android_framework_classes_count": 0,
+        "android_framework_classes_sample": []
+      }
+    },
+    "libunity.so": {
+      "file": "C:\\Program Files\\Unity\\Hub\\Editor\\6000.0.61f1\\Editor\\Data\\PlaybackEngines\\AndroidPlayer\\Variations\\il2cpp\\Release\\Libs\\arm64-v8a\\libunity.so",
+      "size_bytes": 26926696,
+      "dynamic": {
+        "soname": "libunity.so",
+        "dt_needed": [
+          "libandroid.so",
+          "liblog.so",
+          "libz.so",
+          "libEGL.so",
+          "libmediandk.so",
+          "libm.so",
+          "libdl.so",
+          "libc.so"
+        ],
+        "has_verneed": true,
+        "verneeds": {
+          "libm.so": [
+            "LIBC"
+          ],
+          "libdl.so": [
+            "LIBC"
+          ],
+          "libc.so": [
+            "LIBC"
+          ]
+        },
+        "flags": [
+          "0x000000000000001e (FLAGS)        BIND_NOW",
+          "0x000000006ffffffb (FLAGS_1)      NOW"
+        ],
+        "load_alignments_hex": [
+          "0x4000"
+        ]
+      },
+      "undefined_total": 428,
+      "present_in_ohos_libc_by_name_count": 287,
+      "missing_from_ohos_sysroot_count": 118,
+      "by_category_counts": {
+        "android_egl": 20,
+        "android_libandroid": 33,
+        "android_liblog": 4,
+        "bionic_libc": 365,
+        "cpp_runtime_unwind": 3,
+        "zlib": 3
+      },
+      "abi_risk_groups": {
+        "ABI_DLFCN": {
+          "count": 6,
+          "symbols": [
+            "dl_iterate_phdr",
+            "dladdr",
+            "dlclose",
+            "dlerror",
+            "dlopen",
+            "dlsym"
+          ]
+        },
+        "ABI_ERRNO_POINTER": {
+          "count": 1,
+          "symbols": [
+            "__errno"
+          ]
+        },
+        "ABI_PTHREAD_STRUCT_OR_HANDLE": {
+          "count": 42,
+          "symbols": [
+            "pthread_attr_destroy",
+            "pthread_attr_init",
+            "pthread_attr_setdetachstate",
+            "pthread_attr_setstacksize",
+            "pthread_cond_broadcast",
+            "pthread_cond_destroy",
+            "pthread_cond_init",
+            "pthread_cond_signal",
+            "pthread_cond_timedwait",
+            "pthread_cond_wait",
+            "pthread_condattr_destroy",
+            "pthread_condattr_init",
+            "pthread_condattr_setclock",
+            "pthread_create",
+            "pthread_detach",
+            "pthread_equal",
+            "pthread_exit",
+            "pthread_getspecific",
+            "pthread_join",
+            "pthread_key_create",
+            "pthread_key_delete",
+            "pthread_mutex_destroy",
+            "pthread_mutex_init",
+            "pthread_mutex_lock",
+            "pthread_mutex_trylock",
+            "pthread_mutex_unlock",
+            "pthread_mutexattr_destroy",
+            "pthread_mutexattr_init",
+            "pthread_mutexattr_settype",
+            "pthread_once",
+            "pthread_rwlock_init",
+            "pthread_rwlock_rdlock",
+            "pthread_rwlock_unlock",
+            "pthread_rwlock_wrlock",
+            "pthread_self",
+            "pthread_setspecific",
+            "sem_destroy",
+            "sem_init",
+            "sem_post",
+            "sem_timedwait",
+            "sem_trywait",
+            "sem_wait"
+          ]
+        },
+        "ABI_SIGNAL_OR_SIGSET_LAYOUT": {
+          "count": 4,
+          "symbols": [
+            "longjmp",
+            "setjmp",
+            "sigaction",
+            "sigemptyset"
+          ]
+        },
+        "ABI_STAT_OR_DIRENT_LAYOUT": {
+          "count": 7,
+          "symbols": [
+            "closedir",
+            "fstat",
+            "lstat",
+            "opendir",
+            "readdir",
+            "stat",
+            "statfs"
+          ]
+        },
+        "ABI_STDIO_FILE_STRUCT": {
+          "count": 20,
+          "symbols": [
+            "__sF",
+            "clearerr",
+            "fclose",
+            "feof",
+            "ferror",
+            "fflush",
+            "fgets",
+            "fileno",
+            "fopen",
+            "fprintf",
+            "fputs",
+            "fread",
+            "fseek",
+            "fseeko",
+            "ftell",
+            "ftello",
+            "fwrite",
+            "stderr",
+            "stdout",
+            "vfprintf"
+          ]
+        },
+        "BIONIC_FORTIFY_CHK": {
+          "count": 3,
+          "symbols": [
+            "__FD_ISSET_chk",
+            "__FD_SET_chk",
+            "__stack_chk_fail"
+          ]
+        },
+        "BIONIC_ONLY_API": {
+          "count": 3,
+          "symbols": [
+            "__system_property_find",
+            "__system_property_get",
+            "__system_property_read"
+          ]
+        },
+        "NATIVE_WINDOW_OR_APP_BRIDGE": {
+          "count": 33,
+          "symbols": [
+            "AChoreographer_getInstance",
+            "AChoreographer_postFrameCallback",
+            "AChoreographer_postFrameCallback64",
+            "ALooper_acquire",
+            "ALooper_addFd",
+            "ALooper_forThread",
+            "ALooper_pollOnce",
+            "ALooper_prepare",
+            "ALooper_release",
+            "ALooper_removeFd",
+            "ALooper_wake",
+            "ANativeWindow_acquire",
+            "ANativeWindow_fromSurface",
+            "ANativeWindow_getHeight",
+            "ANativeWindow_getWidth",
+            "ANativeWindow_release",
+            "ANativeWindow_setBuffersGeometry",
+            "ANativeWindow_toSurface",
+            "ASensorEventQueue_disableSensor",
+            "ASensorEventQueue_enableSensor",
+            "ASensorEventQueue_getEvents",
+            "ASensorEventQueue_hasEvents",
+            "ASensorEventQueue_setEventRate",
+            "ASensorManager_createEventQueue",
+            "ASensorManager_destroyEventQueue",
+            "ASensorManager_getDefaultSensor",
+            "ASensorManager_getInstance",
+            "ASensorManager_getSensorList",
+            "ASensor_getMinDelay",
+            "ASensor_getName",
+            "ASensor_getResolution",
+            "ASensor_getType",
+            "ASensor_getVendor"
+          ]
+        }
+      },
+      "missing_from_ohos_sysroot": [
+        {
+          "name": "AChoreographer_getInstance",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "AChoreographer_postFrameCallback",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "AChoreographer_postFrameCallback64",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "AHardwareBuffer_describe",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AHardwareBuffer_release",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImageReader_acquireLatestImage",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImageReader_delete",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImageReader_getWindow",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImageReader_newWithUsage",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImageReader_setBufferRemovedListener",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImageReader_setImageListener",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImage_delete",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImage_deleteAsync",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImage_getHardwareBuffer",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImage_getTimestamp",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AImage_getWidth",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "ALooper_acquire",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ALooper_addFd",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ALooper_forThread",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ALooper_pollOnce",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ALooper_prepare",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ALooper_release",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ALooper_removeFd",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ALooper_wake",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_CHANNEL_COUNT",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_COLOR_FORMAT",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_COLOR_RANGE",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_COLOR_STANDARD",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_DURATION",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_ENCODER_DELAY",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_FRAME_RATE",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_HEIGHT",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_LANGUAGE",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_MIME",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_ROTATION",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_SAMPLE_RATE",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_SLICE_HEIGHT",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_STRIDE",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMEDIAFORMAT_KEY_WIDTH",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_configure",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_createDecoderByType",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_delete",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_dequeueInputBuffer",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_dequeueOutputBuffer",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_flush",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_getInputBuffer",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_getOutputBuffer",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_getOutputFormat",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_queueInputBuffer",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_releaseOutputBuffer",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_setOutputSurface",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_start",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaCodec_stop",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaDataSource_delete",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaDataSource_new",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaDataSource_setClose",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaDataSource_setGetSize",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaDataSource_setReadAt",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaDataSource_setUserdata",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_advance",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_delete",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_getSampleTime",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_getSampleTrackIndex",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_getTrackCount",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_getTrackFormat",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_new",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_readSampleData",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_seekTo",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_selectTrack",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_setDataSource",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_setDataSourceCustom",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaExtractor_setDataSourceFd",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaFormat_delete",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaFormat_getFloat",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaFormat_getInt32",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaFormat_getInt64",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaFormat_getString",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "AMediaFormat_setInt32",
+          "version": "",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "ANativeWindow_acquire",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ANativeWindow_fromSurface",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ANativeWindow_getHeight",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ANativeWindow_getWidth",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ANativeWindow_release",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ANativeWindow_setBuffersGeometry",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ANativeWindow_toSurface",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorEventQueue_disableSensor",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorEventQueue_enableSensor",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorEventQueue_getEvents",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorEventQueue_hasEvents",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorEventQueue_setEventRate",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorManager_createEventQueue",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorManager_destroyEventQueue",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorManager_getDefaultSensor",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorManager_getInstance",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensorManager_getSensorList",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensor_getMinDelay",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensor_getName",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensor_getResolution",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensor_getType",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "ASensor_getVendor",
+          "version": "",
+          "category": "android_libandroid",
+          "risk": "NATIVE_WINDOW_OR_APP_BRIDGE"
+        },
+        {
+          "name": "_ZTH15gDeferredAction",
+          "version": "",
+          "category": "cpp_runtime_unwind",
+          "risk": ""
+        },
+        {
+          "name": "__FD_ISSET_chk",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": "BIONIC_FORTIFY_CHK"
+        },
+        {
+          "name": "__FD_SET_chk",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": "BIONIC_FORTIFY_CHK"
+        },
+        {
+          "name": "__android_log_buf_write",
+          "version": "",
+          "category": "android_liblog",
+          "risk": ""
+        },
+        {
+          "name": "__android_log_print",
+          "version": "",
+          "category": "android_liblog",
+          "risk": ""
+        },
+        {
+          "name": "__android_log_vprint",
+          "version": "",
+          "category": "android_liblog",
+          "risk": ""
+        },
+        {
+          "name": "__android_log_write",
+          "version": "",
+          "category": "android_liblog",
+          "risk": ""
+        },
+        {
+          "name": "__assert2",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "__errno",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": "ABI_ERRNO_POINTER"
+        },
+        {
+          "name": "__gnu_strerror_r",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "__register_atfork",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "__sF",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": "ABI_STDIO_FILE_STRUCT"
+        },
+        {
+          "name": "__system_property_find",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": "BIONIC_ONLY_API"
+        },
+        {
+          "name": "__system_property_get",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": "BIONIC_ONLY_API"
+        },
+        {
+          "name": "__system_property_read",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": "BIONIC_ONLY_API"
+        },
+        {
+          "name": "android_set_abort_message",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "strtoll_l",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": ""
+        },
+        {
+          "name": "strtoull_l",
+          "version": "LIBC",
+          "category": "bionic_libc",
+          "risk": ""
+        }
+      ],
+      "jni_exports": [
+        "JNI_OnLoad",
+        "JNI_OnUnload"
+      ],
+      "exported_symbol_count": 520,
+      "jni_strings": {
+        "unity_player_classes_count": 15,
+        "unity_player_classes": [
+          "com/unity3d/player/AudioVolumeHandler",
+          "com/unity3d/player/Camera2Wrapper",
+          "com/unity3d/player/GoogleARCoreApi",
+          "com/unity3d/player/HFPStatus",
+          "com/unity3d/player/IAssetPackManagerDownloadStatusCallback",
+          "com/unity3d/player/IAssetPackManagerStatusQueryCallback",
+          "com/unity3d/player/OrientationLockListener",
+          "com/unity3d/player/PlayAssetDeliveryUnityWrapper",
+          "com/unity3d/player/ReflectionHelper",
+          "com/unity3d/player/SoftInputProvider",
+          "com/unity3d/player/UnityAccessibilityDelegate",
+          "com/unity3d/player/UnityCoreAssetPacksStatusCallbacks",
+          "com/unity3d/player/UnityPlayer",
+          "com/unity3d/player/UnityPlayerForActivityOrService",
+          "com/unity3d/player/UnityPlayerForGameActivity"
+        ],
+        "android_framework_classes_count": 102,
+        "android_framework_classes_sample": [
+          "android/app/Activity",
+          "android/app/AlertDialog",
+          "android/app/AlertDialog$Builder",
+          "android/app/Dialog",
+          "android/app/Presentation",
+          "android/content/BroadcastReceiver",
+          "android/content/ContentResolver",
+          "android/content/Context",
+          "android/content/DialogInterface",
+          "android/content/DialogInterface$OnCancelListener",
+          "android/content/DialogInterface$OnClickListener",
+          "android/content/DialogInterface$OnKeyListener",
+          "android/content/Intent",
+          "android/content/IntentFilter",
+          "android/content/SharedPreferences",
+          "android/content/SharedPreferences$Editor",
+          "android/content/pm/ActivityInfo",
+          "android/content/pm/ApplicationInfo",
+          "android/content/pm/FeatureInfo",
+          "android/content/pm/PackageInfo",
+          "android/content/pm/PackageManager",
+          "android/content/res/AssetManager",
+          "android/content/res/Configuration",
+          "android/content/res/Resources",
+          "android/graphics/Bitmap",
+          "android/graphics/Bitmap$Config",
+          "android/graphics/Insets",
+          "android/graphics/Rect",
+          "android/graphics/SurfaceTexture",
+          "android/graphics/SurfaceTexture$OnFrameAvailableListener",
+          "android/hardware/GeomagneticField",
+          "android/hardware/Sensor",
+          "android/hardware/SensorManager",
+          "android/hardware/display/DisplayManager",
+          "android/hardware/display/DisplayManager$DisplayListener",
+          "android/hardware/input/InputManager",
+          "android/hardware/input/InputManager$InputDeviceListener",
+          "android/media/AudioAttributes",
+          "android/media/AudioAttributes$Builder",
+          "android/media/AudioDeviceInfo",
+          "android/media/AudioFocusRequest",
+          "android/media/AudioFocusRequest$Builder",
+          "android/media/AudioManager",
+          "android/media/AudioManager$OnAudioFocusChangeListener",
+          "android/media/MediaCodec",
+          "android/media/MediaCodec$BufferInfo",
+          "android/media/MediaCodecInfo$CodecCapabilities",
+          "android/media/MediaExtractor",
+          "android/media/MediaFormat",
+          "android/media/MediaRouter",
+          "android/media/MediaRouter$RouteInfo",
+          "android/net/Uri",
+          "android/net/wifi/WifiManager",
+          "android/net/wifi/WifiManager$MulticastLock",
+          "android/os/Build",
+          "android/os/Build$VERSION",
+          "android/os/Bundle",
+          "android/os/Environment",
+          "android/os/Handler",
+          "android/os/Handler$Callback"
+        ]
+      }
+    }
+  },
+  "baselib_a": {
+    "file": "C:\\Program Files\\Unity\\Hub\\Editor\\6000.0.61f1\\Editor\\Data\\PlaybackEngines\\AndroidPlayer\\Variations\\il2cpp\\Release\\StaticLibs\\arm64-v8a\\baselib.a",
+    "size_bytes": 887846,
+    "undefined_count": 111,
+    "undefined_symbols": [
+      "_ZN14il2cpp_baselib19Baselib_Thread_JoinEPNS_14Baselib_ThreadEjPNS_18Baselib_ErrorStateE",
+      "_ZN14il2cpp_baselib21Baselib_Thread_CreateENS_21Baselib_Thread_ConfigEPNS_18Baselib_ErrorStateE",
+      "_ZN14il2cpp_baselib24Baselib_SystemFutex_WaitEPiij",
+      "_ZN14il2cpp_baselib26Baselib_SystemFutex_NotifyEPijNS_30Baselib_WakeupFallbackStrategyE",
+      "_ZN14il2cpp_baselib30Baselib_Thread_SupportsThreadsEv",
+      "_ZN14il2cpp_baselib50Baselib_Timer_GetTicksToNanosecondsConversionRatioEv",
+      "__aarch64_cas4_acq",
+      "__aarch64_swp4_acq",
+      "__aarch64_swp4_rel",
+      "__cxa_guard_acquire",
+      "__cxa_guard_release",
+      "fflush",
+      "stderr",
+      "vfprintf",
+      "vsnprintf",
+      "_ZN14il2cpp_baselib21Baselib_Process_AbortENS_17Baselib_ErrorCodeE",
+      "__stack_chk_fail",
+      "memmove",
+      "memset",
+      "snprintf",
+      "strcpy",
+      "strlen",
+      "strspn",
+      "_ZN14il2cpp_baselib14ShimmableAbortENS_17Baselib_ErrorCodeE",
+      "_ZN14il2cpp_baselib28Baselib_StrippedArgumentNameE",
+      "_ZN14il2cpp_baselib29Baselib_NetworkAddress_DecodeEPKNS_22Baselib_NetworkAddressEPNS_29Baselib_NetworkAddress_FamilyEPcjPtPNS_18Baselib_ErrorStateE",
+      "_ZN14il2cpp_baselib40Baselib_RegisteredNetwork_Endpoint_EmptyEv",
+      "_ZN14il2cpp_baselib43Baselib_ErrorState_Explain_BaselibErrorCodeEPKNS_18Baselib_ErrorStateERNS_10omemstreamENS_35Baselib_ErrorState_ExplainVerbosityE",
+      "_ZN14il2cpp_baselib47Baselib_Timer_TickToNanosecondsConversionFactorE",
+      "_ZN14il2cpp_baselib49Baselib_ErrorState_FormatAndStoreExtraInformationEPKcSt9__va_list",
+      "_ZNSt6__ndk111this_thread9sleep_forERKNS_6chrono8durationIxNS_5ratioILl1ELl1000000000EEEEE",
+      "_ZdaPv",
+      "_ZdlPv",
+      "_Znam",
+      "_Znwm",
+      "__aarch64_cas1_acq_rel",
+      "__aarch64_cas4_rel",
+      "__aarch64_cas4_relax",
+      "__aarch64_cas8_acq",
+      "__aarch64_cas8_rel",
+      "__aarch64_cas8_relax",
+      "__aarch64_ldadd4_relax",
+      "__aarch64_ldadd8_acq",
+      "__aarch64_ldadd8_acq_rel",
+      "__aarch64_ldadd8_rel",
+      "__aarch64_ldset8_acq",
+      "__aarch64_swp4_relax",
+      "__aarch64_swp8_rel",
+      "__errno",
+      "__gnu_strerror_r",
+      "abort",
+      "accept",
+      "bind",
+      "calloc",
+      "clock_gettime",
+      "close",
+      "connect",
+      "dlclose",
+      "dlerror",
+      "dlopen",
+      "dlsym",
+      "fcntl",
+      "free",
+      "freeaddrinfo",
+      "fstat",
+      "fsync",
+      "ftruncate",
+      "getaddrinfo",
+      "getpagesize",
+      "getsockname",
+      "getsockopt",
+      "listen",
+      "madvise",
+      "malloc",
+      "memalign",
+      "memcpy",
+      "mmap",
+      "mprotect",
+      "munmap",
+      "open",
+      "poll",
+      "posix_memalign",
+      "prctl",
+      "pread",
+      "pthread_attr_destroy",
+      "pthread_attr_init",
+      "pthread_attr_setstacksize",
+      "pthread_create",
+      "pthread_detach",
+      "pthread_join",
+      "pthread_key_create",
+      "pthread_key_delete",
+      "pthread_self",
+      "pwrite",
+      "read",
+      "realloc",
+      "recv",
+      "recvfrom",
+      "sched_yield",
+      "sem_destroy",
+      "sem_init",
+      "sem_post",
+      "sem_timedwait",
+      "sem_trywait",
+      "sem_wait",
+      "send",
+      "sendto",
+      "setsockopt",
+      "socket",
+      "strstr",
+      "syscall"
+    ]
+  }
+}

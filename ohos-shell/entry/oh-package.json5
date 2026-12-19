@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Silksong HarmonyOS 7 Entry Module",
+  "main": "",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "libohos_bridge.so": "file:./src/main/cpp/types/libohos_bridge"
+  }
+}

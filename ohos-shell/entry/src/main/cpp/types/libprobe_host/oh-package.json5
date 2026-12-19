@@ -1,0 +1,6 @@
+{
+  "name": "libprobe_host.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "Phase 0B Probe Native Module"
+}

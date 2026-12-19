@@ -1,0 +1,135 @@
+# ==============================================================================
+# Clean-Room Compliance & Security Guardrails (DO NOT RELAX)
+# ==============================================================================
+
+# Local environment & secrets
+.env
+.env.*
+!.env.example
+
+# Upstream reference clones (kept local only)
+references/
+
+# Huawei HarmonyOS signing keys, profiles, certificates, and credentials
+*.p12
+*.p7b
+*.cer
+*.csr
+*.jks
+*.keystore
+*.pem
+*.key
+material/
+signing/
+signingConfigs/
+signing.local.json5
+ohos-shell/signing.local.json5
+icon.local.png
+ohos-shell/icon.local.png
+ohos-shell/*.local.png
+
+# Proprietary Unity / Tuanjie / Game / NDK native binaries & packages
+*.so
+*.so.*
+*.dll
+*.exe
+*.dylib
+*.a
+*.o
+*.obj
+*.pdb
+*.hap
+*.hsp
+*.har
+*.app
+*.apk
+*.aab
+
+# Game assets, Linux depot dumps, Unity data & metadata
+depot/
+game/
+silksong*/
+*_Data/
+global-metadata.dat
+*.assets
+*.assets.resS
+*.resS
+*.resource
+*.bundle
+*.bank
+*.fsb
+*.ogg
+*.wav
+*.mp4
+*.webm
+level[0-9]*
+sharedassets*
+resources.assets*
+unity default resources
+unity_builtin_extra
+
+# Generated game data packaged into HarmonyOS resfile/rawfile
+ohos-shell/**/resources/resfile/*
+!ohos-shell/**/resources/resfile/.gitkeep
+ohos-shell/**/resources/rawfile/*
+!ohos-shell/**/resources/rawfile/.gitkeep
+ohos-shell/**/libs/
+
+# User-dropped local mods (keep directory scaffolding & docs tracked)
+mods/csharp/*
+!mods/csharp/.gitkeep
+mods/assets/*
+!mods/assets/.gitkeep
+
+# ==============================================================================
+# Toolchains, Build Caches & IDE Artifacts
+# ==============================================================================
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# .NET / C#
+bin/
+obj/
+*.user
+*.suo
+*.nupkg
+.vs/
+
+# C/C++ / CMake / Ninja / IL2CPP intermediate outputs
+build/
+out/
+dist/
+il2cpp_out/
+il2cpp_cache/
+.cxx/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+
+# DevEco Studio / Hvigor / OpenHarmony
+.hvigor/
+.idea/
+.deveco/
+.clangd/
+.clang-format
+oh_modules/
+node_modules/
+hvigorfile.ts.bak
+local.properties
+
+# Logs & temporary files
+*.log
+logs/
+tmp/
+.cache/
+.DS_Store
+Thumbs.db

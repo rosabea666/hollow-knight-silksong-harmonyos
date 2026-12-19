@@ -1,0 +1,6 @@
+{
+  "name": "libohos_bridge.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "Silksong HarmonyOS 7 Native Bridge Module"
+}

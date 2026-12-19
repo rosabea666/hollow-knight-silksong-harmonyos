@@ -1,0 +1,2 @@
+# Place optional local asset mods (*.bundle / aa/...) here before packaging or pushing via F10 / hdc.
+# All files in this folder (except .gitkeep) are gitignored.

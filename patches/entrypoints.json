@@ -1,0 +1,18 @@
+{
+  "entryPoints": [
+    { "nameSpace": "SilksongPatches", "className": "InjectionProbe", "methodName": "SubsystemRegistration", "loadTypes": 4 },
+    { "nameSpace": "SilksongPatches", "className": "InjectionProbe", "methodName": "AfterAssembliesLoaded", "loadTypes": 2 },
+    { "nameSpace": "SilksongPatches", "className": "InjectionProbe", "methodName": "BeforeSplashScreen", "loadTypes": 3 },
+    { "nameSpace": "SilksongPatches", "className": "InjectionProbe", "methodName": "BeforeSceneLoad", "loadTypes": 1 },
+    { "nameSpace": "SilksongPatches", "className": "InjectionProbe", "methodName": "AfterSceneLoad", "loadTypes": 0 },
+
+    { "className": "ResolutionConfigurator", "methodName": "Apply", "loadTypes": 1 },
+    { "className": "AspectGate", "methodName": "Apply", "loadTypes": 1 },
+    { "className": "IntroSkipper", "methodName": "Boot", "loadTypes": 0 },
+    { "className": "ShaderWarmup", "methodName": "Bootstrap", "loadTypes": 0 },
+    { "className": "GamepadCommandAlias", "methodName": "Bootstrap", "loadTypes": 0 },
+    { "className": "TapLatch", "methodName": "Bootstrap", "loadTypes": 1 },
+    { "className": "TriggerClick", "methodName": "Bootstrap", "loadTypes": 1 },
+    { "className": "PadEventOrder", "methodName": "Bootstrap", "loadTypes": 1 }
+  ]
+}

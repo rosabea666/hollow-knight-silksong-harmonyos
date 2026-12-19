@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Hollow Knight: Silksong HarmonyOS 7 Shell"
+    },
+    {
+      "name": "GameAbility_desc",
+      "value": "Hollow Knight: Silksong Direct Launch Ability"
+    },
+    {
+      "name": "GameAbility_label",
+      "value": "Hollow Knight: Silksong"
+    }
+  ]
+}

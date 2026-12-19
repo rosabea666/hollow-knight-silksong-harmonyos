@@ -1,0 +1,70 @@
+{
+  "device": {
+    "product_name": "HUAWEI MatePad Edge",
+    "model": "QXS-W00",
+    "hardware": "SP1QXSM",
+    "os_fullname": "OpenHarmony-7.0.0.130",
+    "software_version": "QXS-W00 7.0.0.130(SP8C00E130R7P5)",
+    "api_version": 26,
+    "arch": "aarch64",
+    "abi": "arm64-v8a"
+  },
+  "measured_at": "2026-12-18T22:55:49+08:00",
+  "paths": {
+    "resource_dir": "",
+    "resource_dir_len": 0,
+    "files_dir": "/data/storage/el2/base/haps/entry/files",
+    "files_dir_len": 39,
+    "note": "resource_dir is empty only because probe HAP had no resfile/ dir; files_dir/aa is 42 bytes (<= 56-byte catalog.bin budget)."
+  },
+  "vulkan": {
+    "ok": true,
+    "device_name": "Maleoon 916B",
+    "vendor_id": 6629,
+    "vendor_id_hex": "0x19e5",
+    "device_id": 268505088,
+    "device_id_hex": "0x10010000",
+    "driver_version": 2511618150,
+    "api_version": "1.2.309",
+    "max_image_dimension_2d": 8192,
+    "features": {
+      "textureCompressionBC": false,
+      "textureCompressionASTC_LDR": true,
+      "textureCompressionETC2": true,
+      "samplerAnisotropy": true,
+      "independentBlend": true
+    },
+    "formats": {
+      "BC1_RGB_UNORM": { "sampled": true, "linear_filter": true, "optimal_flags": 119809 },
+      "BC1_RGBA_UNORM": { "sampled": true, "linear_filter": true, "optimal_flags": 119809 },
+      "BC3_UNORM": { "sampled": true, "linear_filter": true, "optimal_flags": 119809 },
+      "BC7_UNORM": { "sampled": false, "linear_filter": false, "optimal_flags": 0 },
+      "BC7_SRGB": { "sampled": false, "linear_filter": false, "optimal_flags": 0 },
+      "ASTC_4x4_UNORM": { "sampled": true, "linear_filter": true, "optimal_flags": 119809 },
+      "ASTC_6x6_UNORM": { "sampled": true, "linear_filter": true, "optimal_flags": 119809 },
+      "ASTC_8x8_UNORM": { "sampled": true, "linear_filter": true, "optimal_flags": 119809 },
+      "ETC2_R8G8B8A8_UNORM": { "sampled": true, "linear_filter": true, "optimal_flags": 119809 }
+    },
+    "surface": {
+      "ok": true,
+      "current_width": 2090,
+      "current_height": 1324,
+      "max_width": 4096,
+      "max_height": 4096,
+      "min_image_count": 3,
+      "present_modes": ["MAILBOX", "FIFO"]
+    }
+  },
+  "route_b_dlopen": {
+    "libb.so": { "ok": true, "sym_found": true },
+    "libohand.so": { "ok": true, "sym_found": true },
+    "libandroid_smoke.so": {
+      "ok": true,
+      "sym_found": true,
+      "smoke_rc": 42,
+      "smoke_out": "AndroidNDK_ARM64_OK|errno=2|sdk=33|sqrt=12.0"
+    },
+    "libmain.so": { "ok": true, "sym_found": true },
+    "libunity.so": { "ok": true, "sym_found": true }
+  }
+}
