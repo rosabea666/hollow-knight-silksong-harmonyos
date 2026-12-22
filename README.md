@@ -2,9 +2,30 @@
 
 将你已拥有的正版 **Linux 版《Hollow Knight: Silksong》** 一键构建为 **HarmonyOS 7 全形态（手机 / 平板 / PC·2in1）原生 ARM64 + Vulkan IL2CPP 安装包（`.hap` + 多 `.hsp`）**，已在 **Huawei MatePad Edge**（麒麟 X90 / Maleoon 916B，14.2" 3K 120Hz）与 **Huawei Mate 60 Pro**（HarmonyOS 7 手机）真机实测通过。
 
-> **Clean-Room 合规声明**：本仓库**不包含、不分发**任何 Team Cherry 游戏资产、音频、原版 DLL、Unity 专有二进制或华为签名私钥。你必须自备正版 Steam / GOG Linux 版《丝之歌》，在本地 PC 上完成编译与自签名并安装至个人设备。
+> **Clean-Room 合规声明**：本仓库**源码**（MIT）**不包含**任何 Team Cherry 游戏资产、音频、原版 DLL、Unity 专有二进制或华为签名私钥；你必须自备正版 Steam / GOG Linux 版《丝之歌》，在本地 PC 上完成编译与自签名并安装至个人设备。
+>
+> **预构建测试包免责声明**：发行版页提供的预构建未签名测试包（`.hap` + 6 个 `.hsp`）**仅供已购买正版的个人学习与真机测试使用**，请于下载后 **24 小时内删除**，禁止商用和二次分发；喜欢请支持 [Team Cherry](https://teamcherry.com.au/) 正版。
 
 👉 **第一次使用？推荐直接阅读保姆级图文文档**：[**零基础中文傻瓜教程 (`docs/BEGINNER_GUIDE_ZH.md`)**](docs/BEGINNER_GUIDE_ZH.md)
+
+---
+
+## 📦 预构建测试包下载（AtomGit Release）
+
+不想从零构建？直接下载 2026-12-22 构建的**未签名**测试包（对应源码提交 `2fb0f6a`）：
+
+- **AtomGit 仓库镜像**：<https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos>
+- **发行版页面**：[`v1.0.0-harmonyos.20261222`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v1.0.0-harmonyos.20261222)（完整 SHA-256 校验表见发行版说明）
+
+| 附件 | 大小 | 说明 |
+| :--- | ---: | :--- |
+| [`entry-default-unsigned.hap`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/entry-default-unsigned.hap) | 259.11 MB | 主程序（ArkTS + 原生库） |
+| [`assets_pack_1-default-unsigned.hsp`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_1-default-unsigned.hsp) ～ [`assets_pack_6-default-unsigned.hsp`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_6-default-unsigned.hsp) | 498.76 MB × 6 | 游戏资源分包 1–6 |
+| [`silksong-harmonyos-tester-kit-scripts.zip`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/silksong-harmonyos-tester-kit-scripts.zip) | 41.3 KB | 《测试安装指南（小白必看）.md》+ 一键签名脚本 + `sign-shell/` |
+
+> **安装步骤**：解压脚本 zip → 用 DevEco Studio 打开 `sign-shell` 勾选自动签名 → 7 个包放入 `packages\` → 双击 `双击一键签名并安装.bat`（详细图文见 zip 内《测试安装指南（小白必看）.md》）。
+>
+> ⚠️ 安装包**未签名**且**包含游戏资源**，仅供已购买正版的个人学习与真机测试，下载后 24 小时内删除，禁止商用和二次分发。
 
 ---
 
