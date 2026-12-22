@@ -46,9 +46,9 @@ ohos-shell/*.local.png
 *.aab
 
 # Game assets, Linux depot dumps, Unity data & metadata
-depot/
-game/
-silksong*/
+/depot/
+/game/
+/silksong*/
 *_Data/
 global-metadata.dat
 *.assets
