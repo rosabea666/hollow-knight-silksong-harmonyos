@@ -399,15 +399,34 @@ static void extractor_refill_track(AMediaExtractor* ex, size_t ti) {
     if (!ex || !ex->demuxer || ti >= ex->tracks.size()) return;
     TrackCursor& tc = ex->tracks[ti];
     if (!tc.selected || tc.eos || tc.has_sample) return;
+    constexpr int32_t kInitialBufCap = 2 * 1024 * 1024;
+    constexpr int32_t kMaxBufCap = 8 * 1024 * 1024;
     if (!tc.av_buf) {
-        tc.av_buf = OH_AVBuffer_Create(2 * 1024 * 1024);
+        tc.av_buf = OH_AVBuffer_Create(kInitialBufCap);
         if (!tc.av_buf) {
             tc.eos = true;
             return;
         }
     }
     OH_AVErrCode err = OH_AVDemuxer_ReadSampleBuffer(ex->demuxer, tc.track_idx, tc.av_buf);
+    if (err == AV_ERR_NO_MEMORY) {
+        int32_t cur_cap = OH_AVBuffer_GetCapacity(tc.av_buf);
+        if (cur_cap > 0 && cur_cap < kMaxBufCap) {
+            int32_t new_cap = std::min(cur_cap * 2, kMaxBufCap);
+            OH_AVBuffer* bigger = OH_AVBuffer_Create(new_cap);
+            if (bigger) {
+                OH_AVBuffer_Destroy(tc.av_buf);
+                tc.av_buf = bigger;
+                MLOGW("ReadSampleBuffer(track=%{public}zu) AV_ERR_NO_MEMORY; grew buffer %{public}d -> %{public}d",
+                      ti, cur_cap, new_cap);
+                err = OH_AVDemuxer_ReadSampleBuffer(ex->demuxer, tc.track_idx, tc.av_buf);
+            }
+        }
+    }
     if (err != AV_ERR_OK) {
+        if (err != AV_ERR_UNKNOWN && err != AV_ERR_IO) {
+            MLOGW("ReadSampleBuffer(track=%{public}zu) err=%{public}d -> eos", ti, (int)err);
+        }
         tc.eos = true;
         tc.has_sample = false;
         return;
@@ -553,14 +572,25 @@ SHIM_EXPORT void* AMediaExtractor_getTrackFormat(void* pex, size_t idx) {
 SHIM_EXPORT int AMediaExtractor_selectTrack(void* pex, size_t idx) {
     auto* ex = reinterpret_cast<AMediaExtractor*>(pex);
     if (!ex || !ex->demuxer || idx >= ex->tracks.size()) return -1;
+    TrackCursor& tc = ex->tracks[idx];
+    if (tc.selected) {
+        // Android AMediaExtractor.selectTrack() is idempotent when the track is
+        // already selected (Unity calls seekTo(0) -> selectTrack(0) between its
+        // format-probe pass and playback pass). Never discard the buffered
+        // lookahead sample (e.g. keyframe at pts=0) or advance the demuxer.
+        if ((!tc.has_sample && !tc.eos) || ex->current_track < 0) {
+            extractor_pick_earliest(ex);
+        }
+        return AMEDIA_OK;
+    }
     OH_AVErrCode err = OH_AVDemuxer_SelectTrackByID(ex->demuxer, static_cast<uint32_t>(idx));
     if (err != AV_ERR_OK) {
         MLOGW("SelectTrackByID(%{public}zu) -> %{public}d", idx, static_cast<int>(err));
         return -1;
     }
-    ex->tracks[idx].selected = true;
-    ex->tracks[idx].eos = false;
-    ex->tracks[idx].has_sample = false;
+    tc.selected = true;
+    tc.eos = false;
+    tc.has_sample = false;
     extractor_pick_earliest(ex);
     return AMEDIA_OK;
 }
@@ -623,11 +653,21 @@ SHIM_EXPORT int AMediaExtractor_seekTo(void* pex, int64_t timeUs, int mode) {
         MLOGW("SeekToTime(ms=%{public}lld) failed: %{public}d", (long long)target_ms, (int)err);
         return -1;
     }
+    bool any_selected = false;
     for (auto& tc : ex->tracks) {
+        if (tc.selected) any_selected = true;
         tc.has_sample = false;
         tc.eos = false;
     }
     extractor_pick_earliest(ex);
+    if (any_selected && ex->current_track < 0) {
+        MLOGW("SeekTo(timeUs=%{public}lld, mode=%{public}d) -> empty/EOS (cur_track=-1)",
+              (long long)timeUs, mode);
+        if (target_ms == 0) {
+            return -1;
+        }
+        return AMEDIA_OK;
+    }
     MLOGI("SeekTo(timeUs=%{public}lld, mode=%{public}d) -> ok (cur_track=%{public}d)",
           (long long)timeUs, mode, ex->current_track);
     return AMEDIA_OK;
@@ -645,10 +685,15 @@ struct CodecBufferSlot {
 struct AMediaCodec {
     bool is_video{true};
     bool has_surface{false};
-    bool started{false};
+    std::atomic<bool> started{false};
+    std::atomic<bool> flushing{false};
+    std::atomic<bool> codec_error{false};
     bool format_emitted{false};
     std::string mime;
     OH_AVCodec* codec{nullptr};
+
+    // Serializes lifecycle calls (start/stop/flush/delete)
+    std::mutex api_mu;
 
     // Audio async queue state (API 11+ OH_AudioCodec + OH_AVBuffer)
     std::mutex mu;
@@ -660,15 +705,32 @@ struct AMediaCodec {
     std::unordered_map<uint32_t, OH_AVBuffer*> active_out_buf;
 
     // Video sync current buffers
+    std::mutex v_mu;
     std::unordered_map<uint32_t, OH_AVBuffer*> v_in_bufs;
     std::unordered_map<uint32_t, OH_AVBuffer*> v_out_bufs;
     int32_t logged_ofmt{0};
-    int32_t logged_qerr{0};
+    std::atomic<int32_t> logged_qerr{0};
 };
 
+static bool is_fatal_codec_err(OH_AVErrCode err) {
+    return err == AV_ERR_INVALID_STATE ||
+           err == AV_ERR_SERVICE_DIED ||
+           err == AV_ERR_OPERATE_NOT_PERMIT ||
+           err == AV_ERR_INVALID_VAL ||
+           err == AV_ERR_NO_MEMORY;
+}
+
 static void acodec_on_error(OH_AVCodec* c, int32_t err, void* ud) {
-    (void)c; (void)ud;
-    MLOGW("OH_AudioCodec error %{public}d", err);
+    (void)c;
+    auto* mc = reinterpret_cast<AMediaCodec*>(ud);
+    MLOGE("OH_AudioCodec error %{public}d (mime=%{public}s)", err, mc ? mc->mime.c_str() : "?");
+    if (mc) {
+        {
+            std::lock_guard<std::mutex> lk(mc->mu);
+            mc->codec_error.store(true);
+        }
+        mc->cv.notify_all();
+    }
 }
 
 static void acodec_on_stream_changed(OH_AVCodec* c, OH_AVFormat* fmt, void* ud) {
@@ -754,10 +816,19 @@ SHIM_EXPORT void* AMediaCodec_createDecoderByType(const char* mime) {
 SHIM_EXPORT int AMediaCodec_delete(void* pc) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
     if (!mc) return AMEDIA_OK;
-    if (mc->codec) {
-        if (mc->is_video) OH_VideoDecoder_Destroy(mc->codec);
-        else OH_AudioCodec_Destroy(mc->codec);
-        mc->codec = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(mc->mu);
+        mc->started.store(false);
+        mc->codec_error.store(true);
+    }
+    mc->cv.notify_all();
+    {
+        std::lock_guard<std::mutex> api_lk(mc->api_mu);
+        if (mc->codec) {
+            if (mc->is_video) OH_VideoDecoder_Destroy(mc->codec);
+            else OH_AudioCodec_Destroy(mc->codec);
+            mc->codec = nullptr;
+        }
     }
     delete mc;
     return AMEDIA_OK;
@@ -856,23 +927,38 @@ SHIM_EXPORT int AMediaCodec_setOutputSurface(void* pc, void* surf) {
 
 SHIM_EXPORT int AMediaCodec_start(void* pc) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
-    if (!mc || !mc->codec) return -1;
-    if (mc->started) return AMEDIA_OK;
+    if (!mc) return -1;
+    std::lock_guard<std::mutex> api_lk(mc->api_mu);
+    if (!mc->codec) return -1;
+    if (mc->started.load()) return AMEDIA_OK;
     OH_AVErrCode err = mc->is_video ? OH_VideoDecoder_Start(mc->codec)
                                     : OH_AudioCodec_Start(mc->codec);
     if (err != AV_ERR_OK) {
+        mc->codec_error.store(true);
+        mc->cv.notify_all();
         MLOGE("AMediaCodec_start(%{public}s) failed: %{public}d", mc->mime.c_str(), (int)err);
         return -1;
     }
-    mc->started = true;
+    mc->codec_error.store(false);
+    mc->started.store(true);
+    MLOGI("AMediaCodec_start(%{public}s, is_video=%{public}d) -> ok",
+          mc->mime.c_str(), mc->is_video ? 1 : 0);
     return AMEDIA_OK;
 }
 
 SHIM_EXPORT int AMediaCodec_stop(void* pc) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
-    if (!mc || !mc->codec) return AMEDIA_OK;
+    if (!mc) return AMEDIA_OK;
+    std::lock_guard<std::mutex> api_lk(mc->api_mu);
+    if (!mc->codec) return AMEDIA_OK;
+    {
+        std::lock_guard<std::mutex> lk(mc->mu);
+        mc->started.store(false);
+    }
+    mc->cv.notify_all();
     if (mc->is_video) {
         OH_VideoDecoder_Stop(mc->codec);
+        std::lock_guard<std::mutex> lk(mc->v_mu);
         mc->v_in_bufs.clear();
         mc->v_out_bufs.clear();
     } else {
@@ -884,83 +970,136 @@ SHIM_EXPORT int AMediaCodec_stop(void* pc) {
         mc->active_out_buf.clear();
         mc->stream_changed_pending = false;
     }
-    mc->started = false;
     return AMEDIA_OK;
 }
 
 SHIM_EXPORT int AMediaCodec_flush(void* pc) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
-    if (!mc || !mc->codec) return AMEDIA_OK;
-    if (mc->is_video) {
-        OH_AVErrCode ferr = OH_VideoDecoder_Flush(mc->codec);
+    if (!mc) return AMEDIA_OK;
+    std::lock_guard<std::mutex> api_lk(mc->api_mu);
+    if (!mc->codec) return AMEDIA_OK;
+    {
+        std::lock_guard<std::mutex> lk(mc->mu);
+        mc->flushing.store(true);
+    }
+    mc->cv.notify_all();
+
+    auto clear_video_bufs = [&]() {
+        std::lock_guard<std::mutex> lk(mc->v_mu);
         mc->v_in_bufs.clear();
         mc->v_out_bufs.clear();
+    };
+    auto clear_audio_bufs = [&]() {
+        std::lock_guard<std::mutex> lk(mc->mu);
+        mc->audio_in_q.clear();
+        mc->audio_out_q.clear();
+        mc->active_in_buf.clear();
+        mc->active_out_buf.clear();
+        mc->stream_changed_pending = false;
+    };
+
+    if (!mc->started.load()) {
+        if (mc->is_video) clear_video_bufs();
+        else clear_audio_bufs();
+        mc->flushing.store(false);
+        mc->cv.notify_all();
+        MLOGI("AMediaCodec_flush(%{public}s, is_video=%{public}d) skipped (not started)",
+              mc->mime.c_str(), mc->is_video ? 1 : 0);
+        return AMEDIA_OK;
+    }
+
+    if (mc->is_video) {
+        OH_AVErrCode ferr = OH_VideoDecoder_Flush(mc->codec);
+        clear_video_bufs();
         /*
          * HarmonyOS AVCodec transitions Executing/Running -> Flushed on Flush()
          * and will not accept/produce buffers until Start() is called again.
          * Android AMediaCodec_flush() keeps the codec running immediately.
          */
         OH_AVErrCode serr = AV_ERR_OK;
-        if (mc->started && ferr == AV_ERR_OK) {
+        if (ferr == AV_ERR_OK) {
             serr = OH_VideoDecoder_Start(mc->codec);
-            if (serr != AV_ERR_OK) {
-                mc->started = false;
-            }
         }
+        if (ferr != AV_ERR_OK || serr != AV_ERR_OK) {
+            mc->started.store(false);
+            mc->codec_error.store(true);
+            mc->flushing.store(false);
+            mc->cv.notify_all();
+            MLOGE("AMediaCodec_flush(video, mime=%{public}s) FAILED flush=%{public}d restart=%{public}d",
+                  mc->mime.c_str(), (int)ferr, (int)serr);
+            return -1;
+        }
+        mc->codec_error.store(false);
+        mc->flushing.store(false);
+        mc->cv.notify_all();
         MLOGI("AMediaCodec_flush(video, mime=%{public}s) flush=%{public}d restart=%{public}d",
               mc->mime.c_str(), (int)ferr, (int)serr);
-        return (ferr == AV_ERR_OK && serr == AV_ERR_OK) ? AMEDIA_OK : -1;
+        return AMEDIA_OK;
     } else {
         OH_AVErrCode ferr = OH_AudioCodec_Flush(mc->codec);
-        {
-            std::lock_guard<std::mutex> lk(mc->mu);
-            mc->audio_in_q.clear();
-            mc->audio_out_q.clear();
-            mc->active_in_buf.clear();
-            mc->active_out_buf.clear();
-            mc->stream_changed_pending = false;
-        }
+        clear_audio_bufs();
         OH_AVErrCode serr = AV_ERR_OK;
-        if (mc->started && ferr == AV_ERR_OK) {
+        if (ferr == AV_ERR_OK) {
             serr = OH_AudioCodec_Start(mc->codec);
-            if (serr != AV_ERR_OK) {
-                mc->started = false;
-            }
         }
+        if (ferr != AV_ERR_OK || serr != AV_ERR_OK) {
+            mc->started.store(false);
+            mc->codec_error.store(true);
+            mc->flushing.store(false);
+            mc->cv.notify_all();
+            MLOGE("AMediaCodec_flush(audio, mime=%{public}s) FAILED flush=%{public}d restart=%{public}d",
+                  mc->mime.c_str(), (int)ferr, (int)serr);
+            return -1;
+        }
+        mc->codec_error.store(false);
+        mc->flushing.store(false);
+        mc->cv.notify_all();
         MLOGI("AMediaCodec_flush(audio, mime=%{public}s) flush=%{public}d restart=%{public}d",
               mc->mime.c_str(), (int)ferr, (int)serr);
-        return (ferr == AV_ERR_OK && serr == AV_ERR_OK) ? AMEDIA_OK : -1;
+        return AMEDIA_OK;
     }
 }
 
 SHIM_EXPORT ssize_t AMediaCodec_dequeueInputBuffer(void* pc, int64_t timeoutUs) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
     if (!mc || !mc->codec) return AMEDIA_ERR_UNKNOWN;
+    if (mc->codec_error.load()) return AMEDIA_ERR_UNKNOWN;
+    if (!mc->started.load() || mc->flushing.load()) return AMEDIA_INFO_TRY_AGAIN_LATER;
     if (mc->is_video) {
         uint32_t idx = 0;
         OH_AVErrCode err = OH_VideoDecoder_QueryInputBuffer(mc->codec, &idx, timeoutUs);
         if (err == AV_ERR_OK) {
             OH_AVBuffer* b = OH_VideoDecoder_GetInputBuffer(mc->codec, idx);
             if (b) {
+                std::lock_guard<std::mutex> lk(mc->v_mu);
                 mc->v_in_bufs[idx] = b;
                 return static_cast<ssize_t>(idx);
             }
-        } else if (err != AV_ERR_TRY_AGAIN_LATER && mc->logged_qerr < 8) {
-            mc->logged_qerr++;
-            MLOGW("OH_VideoDecoder_QueryInputBuffer(%{public}s) err=%{public}d",
-                  mc->mime.c_str(), (int)err);
+        } else if (err != AV_ERR_TRY_AGAIN_LATER && err != AV_ERR_TIMEOUT) {
+            if (mc->logged_qerr.fetch_add(1) < 16) {
+                MLOGE("OH_VideoDecoder_QueryInputBuffer(%{public}s) err=%{public}d",
+                      mc->mime.c_str(), (int)err);
+            }
+            if (is_fatal_codec_err(err)) {
+                mc->codec_error.store(true);
+                return AMEDIA_ERR_UNKNOWN;
+            }
         }
         return AMEDIA_INFO_TRY_AGAIN_LATER;
     } else {
         std::unique_lock<std::mutex> lk(mc->mu);
-        if (mc->audio_in_q.empty() && timeoutUs != 0) {
+        auto ready = [&]() {
+            return !mc->audio_in_q.empty() || !mc->started.load() ||
+                   mc->codec_error.load() || mc->flushing.load();
+        };
+        if (!ready() && timeoutUs != 0) {
             if (timeoutUs < 0) {
-                mc->cv.wait(lk, [&]() { return !mc->audio_in_q.empty(); });
+                mc->cv.wait(lk, ready);
             } else {
-                mc->cv.wait_for(lk, std::chrono::microseconds(timeoutUs),
-                                [&]() { return !mc->audio_in_q.empty(); });
+                mc->cv.wait_for(lk, std::chrono::microseconds(timeoutUs), ready);
             }
         }
+        if (mc->codec_error.load()) return AMEDIA_ERR_UNKNOWN;
         if (mc->audio_in_q.empty()) return AMEDIA_INFO_TRY_AGAIN_LATER;
         uint32_t idx = mc->audio_in_q.front().index;
         mc->audio_in_q.pop_front();
@@ -971,11 +1110,15 @@ SHIM_EXPORT ssize_t AMediaCodec_dequeueInputBuffer(void* pc, int64_t timeoutUs) 
 SHIM_EXPORT uint8_t* AMediaCodec_getInputBuffer(void* pc, size_t idx, size_t* outSize) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
     if (outSize) *outSize = 0;
-    if (!mc) return nullptr;
+    if (!mc || !mc->codec) return nullptr;
     if (mc->is_video) {
-        auto it = mc->v_in_bufs.find(static_cast<uint32_t>(idx));
-        OH_AVBuffer* b = (it != mc->v_in_bufs.end()) ? it->second
-                         : OH_VideoDecoder_GetInputBuffer(mc->codec, static_cast<uint32_t>(idx));
+        OH_AVBuffer* b = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(mc->v_mu);
+            auto it = mc->v_in_bufs.find(static_cast<uint32_t>(idx));
+            if (it != mc->v_in_bufs.end()) b = it->second;
+        }
+        if (!b) b = OH_VideoDecoder_GetInputBuffer(mc->codec, static_cast<uint32_t>(idx));
         if (!b) return nullptr;
         if (outSize) *outSize = static_cast<size_t>(OH_AVBuffer_GetCapacity(b));
         return OH_AVBuffer_GetAddr(b);
@@ -1003,13 +1146,21 @@ SHIM_EXPORT int AMediaCodec_queueInputBuffer(void* pc, size_t idx, int64_t off,
     attr.flags = oh_flags;
 
     if (mc->is_video) {
-        auto it = mc->v_in_bufs.find(static_cast<uint32_t>(idx));
-        OH_AVBuffer* b = (it != mc->v_in_bufs.end()) ? it->second
-                         : OH_VideoDecoder_GetInputBuffer(mc->codec, static_cast<uint32_t>(idx));
+        OH_AVBuffer* b = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(mc->v_mu);
+            auto it = mc->v_in_bufs.find(static_cast<uint32_t>(idx));
+            if (it != mc->v_in_bufs.end()) b = it->second;
+            mc->v_in_bufs.erase(static_cast<uint32_t>(idx));
+        }
+        if (!b) b = OH_VideoDecoder_GetInputBuffer(mc->codec, static_cast<uint32_t>(idx));
         if (!b) return -1;
         OH_AVBuffer_SetBufferAttr(b, &attr);
         OH_AVErrCode err = OH_VideoDecoder_PushInputBuffer(mc->codec, static_cast<uint32_t>(idx));
-        mc->v_in_bufs.erase(static_cast<uint32_t>(idx));
+        if (err != AV_ERR_OK && mc->logged_qerr.fetch_add(1) < 16) {
+            MLOGW("OH_VideoDecoder_PushInputBuffer(%{public}s, idx=%{public}zu, sz=%{public}zu) err=%{public}d",
+                  mc->mime.c_str(), idx, size, (int)err);
+        }
         return err == AV_ERR_OK ? AMEDIA_OK : -1;
     } else {
         OH_AVBuffer* b = nullptr;
@@ -1022,6 +1173,10 @@ SHIM_EXPORT int AMediaCodec_queueInputBuffer(void* pc, size_t idx, int64_t off,
         if (!b) return -1;
         OH_AVBuffer_SetBufferAttr(b, &attr);
         OH_AVErrCode err = OH_AudioCodec_PushInputBuffer(mc->codec, static_cast<uint32_t>(idx));
+        if (err != AV_ERR_OK && mc->logged_qerr.fetch_add(1) < 16) {
+            MLOGW("OH_AudioCodec_PushInputBuffer(%{public}s, idx=%{public}zu, sz=%{public}zu) err=%{public}d",
+                  mc->mime.c_str(), idx, size, (int)err);
+        }
         return err == AV_ERR_OK ? AMEDIA_OK : -1;
     }
 }
@@ -1030,6 +1185,8 @@ SHIM_EXPORT ssize_t AMediaCodec_dequeueOutputBuffer(void* pc, void* pinfo, int64
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
     auto* info = reinterpret_cast<AMediaCodecBufferInfo*>(pinfo);
     if (!mc || !mc->codec || !info) return AMEDIA_ERR_UNKNOWN;
+    if (mc->codec_error.load()) return AMEDIA_ERR_UNKNOWN;
+    if (!mc->started.load() || mc->flushing.load()) return AMEDIA_INFO_TRY_AGAIN_LATER;
 
     if (mc->is_video) {
         uint32_t idx = 0;
@@ -1039,17 +1196,25 @@ SHIM_EXPORT ssize_t AMediaCodec_dequeueOutputBuffer(void* pc, void* pinfo, int64
             return AMEDIA_INFO_OUTPUT_FORMAT_CHANGED;
         }
         if (err != AV_ERR_OK) {
-            if (err != AV_ERR_TRY_AGAIN_LATER && mc->logged_qerr < 8) {
-                mc->logged_qerr++;
-                MLOGW("OH_VideoDecoder_QueryOutputBuffer(%{public}s) err=%{public}d",
-                      mc->mime.c_str(), (int)err);
+            if (err != AV_ERR_TRY_AGAIN_LATER && err != AV_ERR_TIMEOUT) {
+                if (mc->logged_qerr.fetch_add(1) < 16) {
+                    MLOGE("OH_VideoDecoder_QueryOutputBuffer(%{public}s) err=%{public}d",
+                          mc->mime.c_str(), (int)err);
+                }
+                if (is_fatal_codec_err(err)) {
+                    mc->codec_error.store(true);
+                    return AMEDIA_ERR_UNKNOWN;
+                }
             }
             return AMEDIA_INFO_TRY_AGAIN_LATER;
         }
 
         OH_AVBuffer* b = OH_VideoDecoder_GetOutputBuffer(mc->codec, idx);
         if (!b) return AMEDIA_INFO_TRY_AGAIN_LATER;
-        mc->v_out_bufs[idx] = b;
+        {
+            std::lock_guard<std::mutex> lk(mc->v_mu);
+            mc->v_out_bufs[idx] = b;
+        }
         OH_AVCodecBufferAttr attr{};
         OH_AVBuffer_GetBufferAttr(b, &attr);
         info->offset = attr.offset;
@@ -1063,14 +1228,18 @@ SHIM_EXPORT ssize_t AMediaCodec_dequeueOutputBuffer(void* pc, void* pinfo, int64
             mc->stream_changed_pending = false;
             return AMEDIA_INFO_OUTPUT_FORMAT_CHANGED;
         }
-        if (mc->audio_out_q.empty() && timeoutUs != 0) {
+        auto ready = [&]() {
+            return !mc->audio_out_q.empty() || mc->stream_changed_pending ||
+                   !mc->started.load() || mc->codec_error.load() || mc->flushing.load();
+        };
+        if (!ready() && timeoutUs != 0) {
             if (timeoutUs < 0) {
-                mc->cv.wait(lk, [&]() { return !mc->audio_out_q.empty() || mc->stream_changed_pending; });
+                mc->cv.wait(lk, ready);
             } else {
-                mc->cv.wait_for(lk, std::chrono::microseconds(timeoutUs),
-                                [&]() { return !mc->audio_out_q.empty() || mc->stream_changed_pending; });
+                mc->cv.wait_for(lk, std::chrono::microseconds(timeoutUs), ready);
             }
         }
+        if (mc->codec_error.load()) return AMEDIA_ERR_UNKNOWN;
         if (mc->stream_changed_pending) {
             mc->stream_changed_pending = false;
             return AMEDIA_INFO_OUTPUT_FORMAT_CHANGED;
@@ -1089,11 +1258,15 @@ SHIM_EXPORT ssize_t AMediaCodec_dequeueOutputBuffer(void* pc, void* pinfo, int64
 SHIM_EXPORT uint8_t* AMediaCodec_getOutputBuffer(void* pc, size_t idx, size_t* outSize) {
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
     if (outSize) *outSize = 0;
-    if (!mc) return nullptr;
+    if (!mc || !mc->codec) return nullptr;
     if (mc->is_video) {
-        auto it = mc->v_out_bufs.find(static_cast<uint32_t>(idx));
-        OH_AVBuffer* b = (it != mc->v_out_bufs.end()) ? it->second
-                         : OH_VideoDecoder_GetOutputBuffer(mc->codec, static_cast<uint32_t>(idx));
+        OH_AVBuffer* b = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(mc->v_mu);
+            auto it = mc->v_out_bufs.find(static_cast<uint32_t>(idx));
+            if (it != mc->v_out_bufs.end()) b = it->second;
+        }
+        if (!b) b = OH_VideoDecoder_GetOutputBuffer(mc->codec, static_cast<uint32_t>(idx));
         if (!b) return nullptr;
         if (outSize) *outSize = static_cast<size_t>(OH_AVBuffer_GetCapacity(b));
         return OH_AVBuffer_GetAddr(b);
@@ -1110,7 +1283,10 @@ SHIM_EXPORT int AMediaCodec_releaseOutputBuffer(void* pc, size_t idx, bool rende
     auto* mc = reinterpret_cast<AMediaCodec*>(pc);
     if (!mc || !mc->codec) return 0;
     if (mc->is_video) {
-        mc->v_out_bufs.erase(static_cast<uint32_t>(idx));
+        {
+            std::lock_guard<std::mutex> lk(mc->v_mu);
+            mc->v_out_bufs.erase(static_cast<uint32_t>(idx));
+        }
         OH_AVErrCode err = (render && mc->has_surface)
             ? OH_VideoDecoder_RenderOutputBuffer(mc->codec, static_cast<uint32_t>(idx))
             : OH_VideoDecoder_FreeOutputBuffer(mc->codec, static_cast<uint32_t>(idx));
