@@ -4,6 +4,8 @@
 > **分析来源**：本地克隆 `references/SilksongAndroid/`（不入库，严格遵循 Clean-Room 合规红线）  
 > **目标**：为本项目（HarmonyOS 7 / MatePad Edge 2in1 移植）提炼可直接复用的架构经验、精确引擎版本、完整 C# 静态补丁与 IL 编织清单、`il2cpp` 与 C++ 编译链接参数、资产字节级改写规则，以及针对 HarmonyOS 7 与麒麟 X90 / Maleoon GPU 的高风险差异预警。
 
+> **阅读提示**：本文是 Phase 0A 阶段的分析快照，文中标注"待 Phase 0B / Phase 1 实测验证"的开放问题均已在 [`ADR-001-runtime-strategy.md`](ADR-001-runtime-strategy.md) 与 [`PROGRESS.md`](PROGRESS.md) 中得出实测结论（例如 Maleoon GPU 不支持 BCn、必须离线转码 ASTC；`catalog.bin` 路径长度与资产聚合方案等）。阅读这些段落时请以后两份文档的实测结果为准。
+
 ---
 
 ## 1. 上游核心架构与关键洞察
@@ -95,7 +97,7 @@
 | 12 | `ProfilerTopMarkers.cs` / `TrapProbe.cs` / `InputProbe.cs` | 默认关闭（零开销）的诊断探针，通过配置开关按需抓取消耗热点、Animator 状态或输入丢帧链路。 | **选择性复用**。作为 Phase 3/4 真机排障利器按需引入。 | **~90%** |
 | 13 | `AndroidRumble.cs` | 读取游戏已混音好的 `VibrationManager.GetMixer().CurrentValues`（绕过 InControl `UnityInputDevice.Vibrate` 空实现），驱动震动马达。 | **思路复用，底层重写**。保留 `GamepadVibrationMixer` 读值逻辑，将 Android `Vibrator` JNI 替换为 P/Invoke 调用 HarmonyOS 物理手柄震动 / `Vibrator` API。 | **~30%** |
 | 14 | `FrameDeadlineHint.cs` + `DirectPresent` | 针对 Android 12+ `BLASTBufferQueue` 背压与 ADPF 性能提示的帧截止上报。 | **不复用（替换为鸿蒙原生方案）**。HarmonyOS 7 通过 `OH_NativeVSync` / 帧率策略与 Vulkan Swapchain 调优实现低延迟呈帧。 | **0%** |
-| 15 | `InventoryTouchInput.cs` & `dualscreen/*` | 触控背包点击手势与双屏/副屏渲染（约 15+ 文件）。 | **明确剔除**（遵循 `PORTING_PLAN.md` 铁律：不开发触控虚拟手柄与折叠屏悬停/双屏模式）。 | **0%** |
+| 15 | `InventoryTouchInput.cs` & `dualscreen/*` | 触控背包点击手势与双屏/副屏渲染（约 15+ 文件）。 | **明确剔除**（遵循本项目交互铁律：不开发触控虚拟手柄与折叠屏悬停/双屏模式）。 | **0%** |
 
 > **综合复用率结论**：剔除双屏/触控代码后，上游核心移植逻辑（存档安全、3:2 视野解锁、120Hz 帧率解锁、着色器预热、手柄防丢键与映射、配置系统、诊断探针）在 HarmonyOS 7 路线 B 下的**综合复用率约 85%+**。
 

@@ -4,20 +4,26 @@
 
 将你已拥有的正版 **Linux 版《Hollow Knight: Silksong》** 一键构建为 **HarmonyOS 7 全形态（手机 / 平板 / PC·2in1）原生 ARM64 + Vulkan IL2CPP 安装包（`.hap` + 多 `.hsp`）**，已在 **Huawei MatePad Edge**（麒麟 X90 / Maleoon 916B，14.2" 3K 120Hz）与 **Huawei Mate 60 Pro**（HarmonyOS 7 手机）真机实测通过。
 
-> **Clean-Room 合规声明**：本仓库**源码**（MIT）**不包含**任何 Team Cherry 游戏资产、音频、原版 DLL、Unity 专有二进制或华为签名私钥；你必须自备正版 Steam / GOG Linux 版《丝之歌》，在本地 PC 上完成编译与自签名并安装至个人设备。
->
-> **预构建测试包免责声明**：发行版页提供的预构建未签名测试包（`.hap` + 6 个 `.hsp`）**仅供已购买正版的个人学习与真机测试使用**，请于下载后 **24 小时内删除**，禁止商用和二次分发；喜欢请支持 [Team Cherry](https://teamcherry.com.au/) 正版。
+**两条上手路线，任选其一：**
 
-👉 **第一次使用？推荐直接阅读保姆级图文文档**：[**零基础中文傻瓜教程 (`docs/BEGINNER_GUIDE_ZH.md`)**](docs/BEGINNER_GUIDE_ZH.md)
+| 路线 | 适合谁 | 需要准备 | 耗时 |
+| :--- | :--- | :--- | :--- |
+| **① 下载预构建测试包**（见下方第一节） | 只想在鸿蒙设备上玩、不想碰编译 | Windows 电脑 + DevEco Studio + 鸿蒙设备 | 约 10 分钟 |
+| **② 从源码自行构建**（见「快速上手」） | 想改 Mod / 补丁 / 兼容层的开发者 | Python、.NET、DevEco Studio、Unity、正版 Linux 版游戏 | 首次全量约 5–8 分钟，后续增量约 1 分钟 |
 
 ---
 
-## 📦 预构建测试包下载（GitHub / AtomGit Release）
+## 📦 预构建测试包下载（免编译 · 约 10 分钟装好）
 
-不想从零构建？直接下载 2026-12-22 构建的**未签名**测试包（对应源码提交 `2fb0f6a`）：
+**不想从零构建？直接下载 2026-12-22 构建的未签名测试包**：共 **7 个安装包（约 3.2 GB）** + **1 个签名脚本包**，在自己的 Windows 电脑上用 DevEco Studio 自签名后即可装到鸿蒙设备上。
 
+> ⚠️ **使用前提与免责声明**：测试包**未签名**且**包含游戏资源**，仅供**已购买正版**的个人学习与真机测试使用；请于下载后 **24 小时内删除**，禁止商用和二次分发。喜欢请支持 [Team Cherry](https://teamcherry.com.au/) 正版。
+
+### 1. 下载地址（GitHub / AtomGit 双站点，任选其一）
+
+- **发行版页面**（内含完整 SHA-256 校验表）：GitHub [`v1.0.0-harmonyos.20261222`](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v1.0.0-harmonyos.20261222) ｜ AtomGit [`v1.0.0-harmonyos.20261222`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v1.0.0-harmonyos.20261222)
 - **代码仓库**：GitHub <https://github.com/rosabea666/hollow-knight-silksong-harmonyos> ｜ AtomGit <https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos>
-- **发行版页面**：GitHub [`v1.0.0-harmonyos.20261222`](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v1.0.0-harmonyos.20261222) ｜ AtomGit [`v1.0.0-harmonyos.20261222`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v1.0.0-harmonyos.20261222)（完整 SHA-256 校验表见发行版说明）
+- **对应源码提交**：`2fb0f6a`
 
 | 附件 | 大小 | 说明 | GitHub | AtomGit |
 | :--- | ---: | :--- | :---: | :---: |
@@ -25,9 +31,42 @@
 | `assets_pack_1` ～ `assets_pack_6` `.hsp` | 498.76 MB × 6 | 游戏资源分包 1–6 | [1](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_1-default-unsigned.hsp) · [2](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_2-default-unsigned.hsp) · [3](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_3-default-unsigned.hsp) · [4](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_4-default-unsigned.hsp) · [5](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_5-default-unsigned.hsp) · [6](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_6-default-unsigned.hsp) | [1](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_1-default-unsigned.hsp) · [2](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_2-default-unsigned.hsp) · [3](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_3-default-unsigned.hsp) · [4](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_4-default-unsigned.hsp) · [5](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_5-default-unsigned.hsp) · [6](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/assets_pack_6-default-unsigned.hsp) |
 | `silksong-harmonyos-tester-kit-scripts.zip` | 41.3 KB | 《测试安装指南（小白必看）.md》+ 一键签名脚本 + `sign-shell/` | [下载](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/silksong-harmonyos-tester-kit-scripts.zip) | [下载](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v1.0.0-harmonyos.20261222/silksong-harmonyos-tester-kit-scripts.zip) |
 
-> **安装步骤**：解压脚本 zip → 用 DevEco Studio 打开 `sign-shell` 勾选自动签名 → 7 个包放入 `packages\` → 双击 `双击一键签名并安装.bat`（详细图文见 zip 内《测试安装指南（小白必看）.md》）。
+> **下载提示**：**7 个安装包 + 脚本 zip 全部都要下载，缺一不可**（`entry` 主程序不含资源，6 个 `.hsp` 是游戏资源分包）。建议使用支持断点续传的下载工具，避免 3.2 GB 传输中断后重头再来。
+
+### 2. 三步安装（无需写任何代码）
+
+1. **解压并摆放文件**：把脚本 zip 解压到**不含中文、不含空格的纯英文路径**（例如 `D:\silksong-test`），再把下载好的 7 个包全部放进解压目录下的 `packages\`。
+2. **DevEco Studio 自动签名（仅首次）**：电脑上只需安装 [DevEco Studio](https://developer.huawei.com/consumer/cn/deveco-studio/)（HarmonyOS 7 / API 20+，无需 Python、Unity、.NET）。打开 `sign-shell` 文件夹 → `File → Project Structure... → Signing Configs` → 勾选 `Automatically generate signature` → 登录华为账号 → 点 `OK`。
+3. **双击一键安装**：鸿蒙设备开启 **USB 调试**并用数据线连上电脑（保持屏幕解锁），双击 **`双击一键签名并安装.bat`**——脚本会自动校验 7 个包、批量签名、推送安装并启动游戏。
+
+> 📖 **详细图文步骤与常见报错速查表**：见脚本 zip 内的 **《测试安装指南（小白必看）.md》**（设备要求、`9568322` / `9568347` / `10106102` 等报错排查、后续小版本更新方法都在里面）。
 >
-> ⚠️ 安装包**未签名**且**包含游戏资源**，仅供已购买正版的个人学习与真机测试，下载后 24 小时内删除，禁止商用和二次分发。
+> 🔄 **以后只更新主程序时**：把新的 `entry-default-unsigned.hap` 覆盖进 `packages\`，双击 **`仅重签并更新主程序(entry).bat`** 即可（约十几秒，无需重下 6 个资源包，存档完整保留）。
+
+### 3. 安装前请确认
+
+| 项目 | 要求 |
+| :--- | :--- |
+| **电脑** | Windows 10 / 11，硬盘剩余空间 ≥ 10 GB；只需安装 DevEco Studio |
+| **设备** | HarmonyOS 7 手机 / 平板 / 2in1，剩余存储 ≥ 10 GB，已开启「开发者选项 → USB 调试」 |
+| **数据线** | 必须能传数据（部分附赠充电线只能充电） |
+| **路径** | 解压目录必须为**纯英文、无空格**（否则鸿蒙官方工具可能报错） |
+| **签名** | 包**未签名**，必须用自己的华为账号在 DevEco 中生成调试签名；换另一台设备安装需重新签名（把该设备加入签名白名单） |
+| **存档** | 覆盖安装不会丢存档；若要卸载重装（例如换签名证书），请先在游戏内 `F10 → 存档管理 → 导出全量备份 (.zip)` |
+
+### 4. 装好之后
+
+- **呼出游戏内控制面板**：键鼠按 **`F10`** ／ 手柄按 **`LB + RB + Start`** ／ 手机平板 **三指同时轻点屏幕**（可调渲染缩放、60/120 Hz 帧率上限、全屏/窗口、实时 FPS、导入导出 PC 存档、开关 Mod）。
+- **2in1 / PC 全屏切换**：**`F11`** 或 **`Alt + Enter`**（手机与平板已强制锁定横屏）。
+- **画质建议**：平板 / 2in1 默认推荐 **`75%` 渲染缩放**；手机发热或帧率偏低时可在面板里切到 `50%` 或把帧率上限设为 `60 Hz`。
+
+---
+
+## 合规声明（Clean-Room）
+
+本仓库**源码**（MIT）**不包含**任何 Team Cherry 游戏资产、音频、原版 DLL、Unity 专有二进制或华为签名私钥；你必须自备正版 Steam / GOG Linux 版《丝之歌》，在本地 PC 上完成编译与自签名并安装至个人设备。发行版页提供的预构建未签名测试包同样仅限个人学习与真机测试（详见上方免责声明）。
+
+👉 **想自己从零构建？推荐阅读保姆级图文文档**：[**零基础中文傻瓜教程 (`docs/BEGINNER_GUIDE_ZH.md`)**](docs/BEGINNER_GUIDE_ZH.md)
 
 ---
 
@@ -104,10 +143,12 @@
 | :--- | :--- |
 | [**`docs/BEGINNER_GUIDE_ZH.md`**](docs/BEGINNER_GUIDE_ZH.md) | 零基础中文傻瓜教程（环境安装、扫码下载、自动签名、构建安装、存档与 Mod） |
 | [**`docs/MODS_AND_UPDATES.md`**](docs/MODS_AND_UPDATES.md) | N 网 BepInEx `.dll` 静态织入、热加载资产 Mod、体积精简与双份机制分析、游戏版本更新指南 |
-| [**`docs/PROGRESS.md`**](docs/PROGRESS.md) | Phase 0–6 完整开发进度、实机压测与排障记录 |
+| [**`docs/PROGRESS.md`**](docs/PROGRESS.md) | Phase 0–6 完整开发进度、实机压测与排障记录（项目唯一的里程碑与实测档案） |
 | [**`docs/ADR-001-runtime-strategy.md`**](docs/ADR-001-runtime-strategy.md) | Route-B（原版 Unity 6 Android ARM64 + Bionic/JNI/Vulkan 兼容层）架构决策记录 |
-| [**`docs/upstream-analysis.md`**](docs/upstream-analysis.md) | 上游 `SilksongAndroid` 解剖与静态补丁复用分析 |
-| [**`PORTING_PLAN.md`**](PORTING_PLAN.md) | 初始分阶段移植执行蓝图（已完成归档） |
+| [**`docs/upstream-analysis.md`**](docs/upstream-analysis.md) | 上游 `SilksongAndroid` 解剖与静态补丁复用分析（补丁清单、`il2cpp` 与编译参数、资产字节级改写规则） |
+| [**`mods/README.md`**](mods/README.md) | `mods/` 三个本地模组槽位（`bepinex` / `csharp` / `assets`）的使用说明 |
+
+> `docs/` 下另有 3 份实测证据数据（`game-inventory.json`、`route-b-symbol-scan.json`、`maleoon-probe-report.json`），由 `ADR-001` 与 `PROGRESS.md` 引用，供复核决策依据；`builder/inspect_game.py` 与 `builder/scan_unity_symbols.py` 可重新生成其中两份。
 
 ---
 

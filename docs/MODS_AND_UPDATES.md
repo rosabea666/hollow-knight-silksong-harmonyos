@@ -5,7 +5,7 @@
 | 类别 | 运行机制 | 是否需要 PC 重编 | 生效方式 |
 | :--- | :--- | :--- | :--- |
 | **启动器 / 面板 / 兼容层更新** | 仅涉及 `entry.hap`（~260 MB） | 仅需 10 秒重编 `entry.hap` | `build_hap.py` + `deploy_hdc.py` |
-| **资产类 Mod**（汉化、贴图、音频、UI、`.bundle`） | 真机 VFS 高优先级覆盖层（`filesDir/mods/`） | **无需重编，免动 9 GiB HSP** | `F10 → 模组管理` 直接导入，重启游戏生效 |
+| **资产类 Mod**（汉化、贴图、音频、UI、`.bundle`） | 真机 VFS 高优先级覆盖层（`filesDir/mods/`） | **无需重编，免动 6 个资产 HSP** | `F10 → 模组管理` 直接导入，重启游戏生效 |
 | **BepInEx 5 插件 Mod**（Nexus Mods 现成 `.dll`） | PC 构建期 `mods/bepinex/` + `bepinex-shim` + `mod-weaver` 静态织入 `libil2cpp.so` | 增量编织（仅重装 `entry.hap`，约 1 分钟） | `build.py --check-mods` 预检 → `build.py --skip-bundles --skip-hsp-stage --only-entry --deploy` |
 | **自定义 C# 代码 Mod**（手写 `.cs` 脚本） | PC 构建期 `mods/csharp/` 静态编织进 `libil2cpp.so` | 增量编织（仅重装 `entry.hap`） | `build.py --skip-bundles --skip-hsp-stage --only-entry --deploy` |
 | **官方游戏版本升级**（如 `v1.1 → v1.2` / DLC） | ASTC 哈希缓存 + 稳定粘性 HSP 分包 | 仅转码变动 `.bundle`，仅重装脏 HSP | `build.py --fetch-depot --dirty-hsp --deploy` |
@@ -58,7 +58,7 @@ PC 上常见的 BepInEx / Harmony 插件依赖 Mono JIT 与运行时动态生成
    - `Ok`：所有声明的 Harmony 补丁均可静态织入，可直接构建；
    - `Partial`：插件本体可加载，但其中部分特性（如 `Transpiler`、`Finalizer`、运行时 `Harmony.Patch`）在 AOT 下不会生效，报告会逐条列出；
    - `Failed`：缺少依赖程序集/类型/成员，将被自动跳过不破坏游戏本体（如需遇错即中止可加 `--strict-mods`）。
-3. **增量织入并仅重装 `entry.hap`**（不动 9 GiB 资产包，依赖 `build/il2cpp_cache` 增量缓存约 1 分钟）：
+3. **增量织入并仅重装 `entry.hap`**（不动 6 个资产 HSP，依赖 `build/il2cpp_cache` 增量缓存约 1 分钟）：
    ```powershell
    python builder/build.py --skip-bundles --skip-hsp-stage --only-entry --deploy
    ```
@@ -88,7 +88,7 @@ PC 上常见的 BepInEx / Harmony 插件依赖 Mono JIT 与运行时动态生成
    }
    ```
    > `loadTypes` 对应 Unity `RuntimeInitializeLoadType`：`0 = AfterSceneLoad`，`1 = BeforeSceneLoad`，`2 = AfterAssembliesLoaded`，`3 = BeforeSplashScreen`，`4 = SubsystemRegistration`。
-3. 增量重编并**仅重装 `entry.hap`**（不动 9 GiB 资产包）：
+3. 增量重编并**仅重装 `entry.hap`**（不动 6 个资产 HSP）：
    ```powershell
    python builder/build.py --skip-bundles --skip-hsp-stage --only-entry --deploy
    ```
@@ -122,7 +122,7 @@ PC 上常见的 BepInEx / Harmony 插件依赖 Mono JIT 与运行时动态生成
    ```
    - `AssetTranscoder` 会通过 `build/asset_cache` 内容哈希自动跳过未变更的 2000+ 个 `.bundle`；
    - `stage_hsp_packs.py` 会通过 `build/hsp_pack_assignment.json` **粘性分包策略**将未变文件固定在原有 HSP 中，仅把发生变化的少数文件标为脏包（`dirtyPacks`）；
-   - `deploy_hdc.py --dirty-hsp` 仅重新推送 `entry.hap` 和实际发生变动的 1–2 个 `.hsp`，避免反复传输 9 GiB。
+   - `deploy_hdc.py --dirty-hsp` 仅重新推送 `entry.hap` 和实际发生变动的 1–2 个 `.hsp`，避免反复传输全部 6 个资产 HSP。
 
 ### 3.2 大型 DLC 升级（新增体积 > 1 GiB 时）
 如果大型 DLC 导致某单个 HSP 超过 `1.75 GiB` 安全上限，`stage_hsp_packs.py` 会明确提示。此时可增加分包数或重新均衡并全量装包：

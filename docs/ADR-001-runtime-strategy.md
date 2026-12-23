@@ -8,6 +8,11 @@
   - Unity 6 Android 符号表面积扫描：[docs/route-b-symbol-scan.json](route-b-symbol-scan.json)
   - MatePad Edge (`QXS-W00`, HarmonyOS 7 / API 26) 真机探针数据：[docs/maleoon-probe-report.json](maleoon-probe-report.json)
 
+> **后续修正（本文为 Phase 0B 决策快照，最终实现以 [`PROGRESS.md`](PROGRESS.md) 为准）**：
+> - **状态**：Phase 1–6 已全部完成并通过真机验收（MatePad Edge + Huawei Mate 60 Pro），文中的"待人类审阅确认后进入 Phase 1"已过时；
+> - **资产聚合方式**：文中"首次启动 `filesDir/aa` 符号链接聚合"**未能落地**——HarmonyOS 沙箱禁止跨容器 `symlink`（`el2` → `el1`），最终改为 `libb.so` 内的 **O(1) VFS 哈希索引重定向**（`native-shim/bionic_compat/vfs_pack_redirect.c`），详见 `PROGRESS.md` Phase 2 排障记录；
+> - **实际包体**：最终为 **1 个 `entry.hap`（约 259 MB）+ 6 个资产 `.hsp`**（而非预估的 4~6 个）；默认开启 UnityFS LZ4 后 7 包合计 `~3.18 GiB`（未压缩时 6 个 HSP 约 `9.08 GiB`）。
+
 ---
 
 ## 1. 核心裁决总览（Executive Summary）
