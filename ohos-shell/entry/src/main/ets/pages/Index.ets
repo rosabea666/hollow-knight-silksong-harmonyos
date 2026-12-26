@@ -28,6 +28,19 @@ import {
   moveModPriority,
   deleteMod,
 } from '../utils/ModManager';
+import {
+  AssetDownloadController,
+  AssetsCheckSummary,
+  DownloadPhase,
+  DownloadProgressEvent,
+  PackCheckItem,
+  checkAssetsStatus,
+  clearAllDownloadedAssets,
+  formatBytesHuman,
+  getFreeSpaceBytes,
+  importLocalAssetZips,
+  registerVfsPacks,
+} from '../utils/AssetDownloader';
 
 const LOG_DOMAIN = 0xD001100;
 const LOG_TAG = 'SilksongUI';
@@ -52,6 +65,8 @@ interface OverlayConfig {
   skipIntro: boolean;
   perfOverlay: boolean;
   lang?: string;
+  mirrorId?: string;
+  customMirrorUrl?: string;
 }
 
 interface NativeStatusInfo {
@@ -94,9 +109,31 @@ struct Index {
   @State modsDirty: boolean = false;
   @State modBusy: boolean = false;
 
+  // Launcher & remote assets state
+  @State assetsReady: boolean = false;
+  @State assetSummary: AssetsCheckSummary | null = null;
+  @State freeSpaceBytes: number = 0;
+  @State selectedMirror: string = 'atomgit';
+  @State customMirrorUrl: string = '';
+  @State dlPhase: DownloadPhase = 'idle';
+  @State dlBusy: boolean = false;
+  @State dlMessage: string = '';
+  @State dlPackFilename: string = '';
+  @State dlPackIndex: number = 0;
+  @State dlTotalPacks: number = 0;
+  @State dlPackDone: number = 0;
+  @State dlPackTotal: number = 0;
+  @State dlOverallDone: number = 0;
+  @State dlOverallTotal: number = 0;
+  @State dlSpeedBps: number = 0;
+  @State assetTabMessage: string = '';
+  @State assetVerifyBusy: boolean = false;
+  @State confirmClearAssets: boolean = false;
+
   private altPressed: boolean = false;
   private consumedKeyUps: Set<number> = new Set<number>();
   private statusTimerId: number = -1;
+  private downloadCtrl: AssetDownloadController = new AssetDownloadController();
 
   private t(zh: string, en: string): string {
     return this.lang === 'zh' ? zh : en;
@@ -106,11 +143,22 @@ struct Index {
     this.loadConfig();
     ohosBridge.setFpsCap(this.fpsCap);
     ohosBridge.registerOverlayToggleCallback(() => {
-      this.toggleOverlay();
+      if (this.assetsReady) {
+        this.toggleOverlay();
+      }
     });
     ohosBridge.registerQuitCallback(() => {
       this.exitToRestart();
     });
+    const summary = this.refreshAssetsState(false);
+    if (summary.ready) {
+      registerVfsPacks(this.getFilesDir());
+      this.assetsReady = true;
+    } else {
+      this.assetsReady = false;
+      ohosBridge.setPointerVisible(true);
+      this.refreshFreeSpace();
+    }
     const win = this.getMainWindowSync();
     if (win) {
       this.bindWindowListener(win);
@@ -140,6 +188,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.stopStatusPolling();
+    this.downloadCtrl.cancel();
   }
 
   private getHostContext(): common.UIAbilityContext | undefined {
@@ -162,6 +211,206 @@ struct Index {
     }
     const ctx = this.getHostContext();
     return ctx ? ctx.resourceDir : '';
+  }
+
+  private getCacheDir(): string {
+    const stored = AppStorage.get<string>('cacheDir');
+    if (stored && stored.length > 0) {
+      return stored;
+    }
+    const ctx = this.getHostContext();
+    return ctx ? ctx.cacheDir : '';
+  }
+
+  private refreshAssetsState(deepVerify: boolean = false): AssetsCheckSummary {
+    const summary = checkAssetsStatus(
+      this.getResourceDir(),
+      this.getFilesDir(),
+      this.getCacheDir(),
+      deepVerify
+    );
+    this.assetSummary = summary;
+    if (summary.manifest) {
+      this.dlTotalPacks = summary.manifest.packs.length;
+      this.dlOverallTotal = summary.manifest.totalZipBytes;
+      let doneBytes = 0;
+      for (let i = 0; i < summary.items.length; i++) {
+        const it = summary.items[i];
+        if (it.status === 'installed') {
+          doneBytes += it.pack.sizeBytes;
+        } else {
+          doneBytes += it.partialBytes;
+        }
+      }
+      this.dlOverallDone = doneBytes;
+    }
+    return summary;
+  }
+
+  private refreshFreeSpace(): void {
+    const dir = this.getFilesDir();
+    if (!dir) {
+      return;
+    }
+    getFreeSpaceBytes(dir).then((bytes: number) => {
+      this.freeSpaceBytes = bytes;
+    }).catch(() => {});
+  }
+
+  private enterGameAfterAssetsReady(): void {
+    registerVfsPacks(this.getFilesDir());
+    this.dlBusy = false;
+    this.dlPhase = 'done';
+    this.assetsReady = true;
+  }
+
+  private async startOrResumeDownload(): Promise<void> {
+    if (this.dlBusy) {
+      return;
+    }
+    const summary = this.refreshAssetsState(false);
+    if (!summary.manifest) {
+      this.dlPhase = 'error';
+      this.dlMessage = this.t(
+        '安装包内未找到 assets-manifest.json，请重新构建安装包。',
+        'assets-manifest.json not found in package.'
+      );
+      return;
+    }
+    if (summary.ready) {
+      this.enterGameAfterAssetsReady();
+      return;
+    }
+    this.persistConfig();
+    this.dlBusy = true;
+    this.dlPhase = 'downloading';
+    this.dlMessage = this.t('正在准备下载队列...', 'Preparing download queue...');
+    try {
+      const ok = await this.downloadCtrl.downloadAllPending(
+        summary.manifest,
+        this.getFilesDir(),
+        this.getCacheDir(),
+        this.selectedMirror,
+        this.customMirrorUrl,
+        this.lang,
+        (ev: DownloadProgressEvent) => {
+          this.dlPhase = ev.phase;
+          this.dlPackIndex = ev.packIndex;
+          this.dlTotalPacks = ev.totalPacks;
+          this.dlPackFilename = ev.packFilename;
+          this.dlPackDone = ev.packBytesDone;
+          this.dlPackTotal = ev.packBytesTotal;
+          this.dlOverallDone = ev.overallBytesDone;
+          this.dlOverallTotal = ev.overallBytesTotal;
+          this.dlSpeedBps = ev.speedBytesPerSec;
+          this.dlMessage = ev.message;
+          if (ev.phase === 'extracting' || ev.phase === 'done') {
+            this.refreshAssetsState(false);
+            this.refreshFreeSpace();
+          }
+        }
+      );
+      const latest = this.refreshAssetsState(false);
+      this.refreshFreeSpace();
+      if (ok && latest.ready) {
+        this.enterGameAfterAssetsReady();
+      }
+    } finally {
+      this.dlBusy = false;
+    }
+  }
+
+  private pauseDownload(): void {
+    if (this.dlBusy) {
+      this.downloadCtrl.cancel();
+    }
+  }
+
+  private async onImportLocalAssetPacks(): Promise<void> {
+    if (this.dlBusy) {
+      return;
+    }
+    const ctx = this.getHostContext();
+    const summary = this.refreshAssetsState(false);
+    if (!ctx || !summary.manifest) {
+      this.dlMessage = this.t('无法读取内置清单或文件选择器不可用', 'Manifest or picker unavailable');
+      return;
+    }
+    this.dlBusy = true;
+    this.dlPhase = 'extracting';
+    try {
+      const res = await importLocalAssetZips(
+        ctx,
+        summary.manifest,
+        this.getFilesDir(),
+        this.getCacheDir(),
+        this.lang,
+        (msg: string) => {
+          this.dlMessage = msg;
+        }
+      );
+      const latest = this.refreshAssetsState(false);
+      this.refreshFreeSpace();
+      if (res.cancelled) {
+        this.dlPhase = 'idle';
+        this.dlMessage = this.t('已取消本地导入。', 'Local import cancelled.');
+      } else if (latest.ready) {
+        this.dlPhase = 'done';
+        this.dlMessage = this.t('本地资源包校验解压完成，正在进入游戏...', 'Local asset packs verified and extracted, launching...');
+        this.enterGameAfterAssetsReady();
+      } else if (res.ok) {
+        this.dlPhase = 'idle';
+        const extra = res.unmatchedFiles.length > 0
+          ? this.t(`（${res.unmatchedFiles.length} 个文件哈希不匹配已跳过）`, ` (${res.unmatchedFiles.length} unmatched skipped)`)
+          : '';
+        this.dlMessage = this.t(
+          `已导入 ${res.importedCount} 个分包，跳过 ${res.skippedCount} 个已安装分包${extra}；剩余 ${latest.totalCount - latest.installedCount} 个分包可继续导入或在线下载。`,
+          `Imported ${res.importedCount}, skipped ${res.skippedCount}${extra}; ${latest.totalCount - latest.installedCount} pack(s) remaining.`
+        );
+      } else if (res.unmatchedFiles.length > 0) {
+        this.dlPhase = 'error';
+        this.dlMessage = this.t(
+          `所选文件与当前版本清单 SHA-256 不匹配：${res.unmatchedFiles.join(', ')}`,
+          `SHA-256 mismatch for: ${res.unmatchedFiles.join(', ')}`
+        );
+      } else {
+        this.dlPhase = 'error';
+        this.dlMessage = this.t(`本地导入失败：${res.detail}`, `Local import failed: ${res.detail}`);
+      }
+    } finally {
+      this.dlBusy = false;
+    }
+  }
+
+  private onDeepVerifyAssets(): void {
+    if (this.assetVerifyBusy) {
+      return;
+    }
+    this.assetVerifyBusy = true;
+    try {
+      const res = this.refreshAssetsState(true);
+      this.refreshFreeSpace();
+      if (res.ready) {
+        this.assetTabMessage = this.t(
+          `完整性校验通过：全部 ${res.totalCount} 个分包（${res.manifest?.totalFiles ?? 0} 个文件）均完好。`,
+          `Verification passed: all ${res.totalCount} packs (${res.manifest?.totalFiles ?? 0} files) intact.`
+        );
+      } else {
+        const broken = res.totalCount - res.installedCount;
+        this.assetTabMessage = this.t(
+          `检测到 ${broken} 个分包缺失或不完整，请点击「退出并进入修复下载」仅重下损坏分包。`,
+          `Detected ${broken} incomplete pack(s). Tap "Exit & Repair" to re-download only missing packs.`
+        );
+      }
+    } finally {
+      this.assetVerifyBusy = false;
+    }
+  }
+
+  private onClearAndRedownloadAssets(): void {
+    clearAllDownloadedAssets(this.getFilesDir(), this.getCacheDir());
+    this.confirmClearAssets = false;
+    this.exitToRestart();
   }
 
   private getMainWindowSync(): window.Window | undefined {
@@ -252,9 +501,13 @@ struct Index {
     if (this.showOverlay) {
       this.refreshSaves();
       this.refreshMods();
+      this.refreshAssetsState(false);
+      this.refreshFreeSpace();
       this.refreshStatus();
       this.saveMessage = '';
       this.modMessage = '';
+      this.assetTabMessage = '';
+      this.confirmClearAssets = false;
       this.startStatusPolling();
     } else {
       this.stopStatusPolling();
@@ -305,6 +558,12 @@ struct Index {
         if (parsed.lang === 'zh' || parsed.lang === 'en') {
           this.lang = parsed.lang;
         }
+        if (parsed.mirrorId === 'atomgit' || parsed.mirrorId === 'github' || parsed.mirrorId === 'custom') {
+          this.selectedMirror = parsed.mirrorId;
+        }
+        if (typeof parsed.customMirrorUrl === 'string') {
+          this.customMirrorUrl = parsed.customMirrorUrl;
+        }
       } else {
         this.persistConfig();
       }
@@ -337,6 +596,8 @@ struct Index {
         skipIntro: this.skipIntro,
         perfOverlay: this.perfOverlay,
         lang: this.lang,
+        mirrorId: this.selectedMirror,
+        customMirrorUrl: this.customMirrorUrl,
       };
       this.writeAtomicText(`${dir}/overlay-config.json`, JSON.stringify(cfg, null, 2));
 
@@ -624,6 +885,9 @@ struct Index {
   }
 
   private handleGameKey(event: KeyEvent): boolean {
+    if (!this.assetsReady) {
+      return false;
+    }
     if (event.keyCode === KEYCODE_VOLUME_UP ||
         event.keyCode === KEYCODE_VOLUME_DOWN ||
         event.keyCode === KEYCODE_VOLUME_MUTE) {
@@ -1299,122 +1563,607 @@ struct Index {
     .width('100%')
   }
 
-  build() {
-    Stack() {
-      // Full-screen Vulkan game surface
-      XComponent({
-        id: 'silksong_game_surface',
-        type: XComponentType.SURFACE,
-        libraryname: 'ohos_bridge'
-      })
-        .width(LayoutPolicy.matchParent)
-        .height(LayoutPolicy.matchParent)
-        .backgroundColor('#000000')
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-        .focusable(true)
-        .defaultFocus(true)
-        .parallelGesture(
-          TapGesture({ count: 1, fingers: 3 })
-            .onAction(() => {
-              this.toggleOverlay();
-            })
-        )
+  private packStatusLabel(it: PackCheckItem): string {
+    if (it.status === 'installed') {
+      return this.t('已就绪', 'Ready');
+    }
+    if (it.status === 'missing_files') {
+      return this.t(`缺失 ${it.missingFileCount} 个文件`, `${it.missingFileCount} missing`);
+    }
+    if (it.status === 'partial') {
+      return this.t(`断点 ${formatBytesHuman(it.partialBytes)}`, `Resumable ${formatBytesHuman(it.partialBytes)}`);
+    }
+    return this.t('待下载', 'Pending');
+  }
 
-      // Floating F10 / (LB+RB+Start) Configuration, Save & Mod Overlay
-      if (this.showOverlay) {
-        Stack({ alignContent: Alignment.Center }) {
-          Scroll() {
-            Column({ space: 14 }) {
-              // Header
-              Row({ space: 8 }) {
-                Column({ space: 3 }) {
-                  Text(this.t('空洞骑士：丝之歌 — 控制面板', 'Hollow Knight: Silksong — Overlay'))
-                    .fontSize(18)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor('#FFFFFF')
-                  Text(this.statusText)
-                    .fontSize(12)
-                    .fontColor('#9CA6B8')
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
+  private packStatusColor(it: PackCheckItem): string {
+    if (it.status === 'installed') {
+      return '#68D391';
+    }
+    if (it.status === 'missing_files') {
+      return '#FC8181';
+    }
+    if (it.status === 'partial') {
+      return '#E8C382';
+    }
+    return '#8A94A8';
+  }
 
-                Button(this.lang === 'zh' ? 'EN' : '中文')
-                  .fontSize(12)
-                  .height(32)
-                  .backgroundColor('#272E3E')
-                  .fontColor('#E8C382')
-                  .borderRadius(6)
-                  .onClick(() => {
-                    this.lang = this.lang === 'zh' ? 'en' : 'zh';
-                    this.persistConfig();
-                    this.refreshStatus();
-                  })
-
-                Button(this.t('关闭 (Esc)', 'Close (Esc)'))
-                  .fontSize(12)
-                  .height(32)
-                  .backgroundColor('#353C4A')
-                  .fontColor('#FFFFFF')
-                  .borderRadius(6)
-                  .onClick(() => {
-                    this.toggleOverlay();
-                  })
-              }
-              .width('100%')
-
-              // Tab Bar
-              Row({ space: 8 }) {
-                this.tabButton(0, this.t('显示与性能', 'Display & Perf'))
-                this.tabButton(1, this.t('存档管理', 'Saves'))
-                this.tabButton(2, this.t('模组管理', 'Mods'))
-              }
-              .width('100%')
-
-              Divider().color('#2B3240')
-
-              // Active Tab Content
-              if (this.activeTab === 0) {
-                this.displayPerfTab()
-              } else if (this.activeTab === 1) {
-                this.savesTab()
-              } else {
-                this.modsTab()
-              }
-
-              Divider().color('#272E3C')
-
-              Text(this.t(
-                '快捷键：F10 / LB+RB+Start / 三指轻点 呼出菜单  |  F11 / Alt+Enter 切换全屏  |  Esc 关闭',
-                'Shortcuts: F10 / LB+RB+Start / 3-Finger Tap = Menu  |  F11 / Alt+Enter = Fullscreen  |  Esc = Close'
-              ))
-                .fontSize(11)
-                .fontColor('#7D8799')
-            }
-            .padding(22)
-          }
-          .width('92%')
-          .constraintSize({ maxWidth: 620, maxHeight: '90%' })
-          .backgroundColor('#EE141821')
-          .border({ width: 1, color: '#384152', radius: 12 })
-          .onClick(() => {
-            // Absorb panel background clicks.
-          })
+  @Builder
+  private assetsTab() {
+    Column({ space: 12 }) {
+      Column({ space: 6 }) {
+        Row() {
+          Text(this.t('资源版本', 'Asset Version'))
+            .fontSize(12)
+            .fontColor('#8A94A8')
+            .layoutWeight(1)
+          Text(this.assetSummary?.manifest?.assetVersion || '-')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#E8C382')
         }
         .width('100%')
-        .height('100%')
-        .backgroundColor('#99000000')
-        .onTouch((e: TouchEvent) => {
-          e.stopPropagation();
+
+        Row() {
+          Text(this.t('纹理与压缩', 'Texture & Compression'))
+            .fontSize(12)
+            .fontColor('#8A94A8')
+            .layoutWeight(1)
+          Text(`ASTC ${this.assetSummary?.manifest?.astcBlock || '4x4'} · ${(this.assetSummary?.manifest?.bundleCompression || 'lz4').toUpperCase()}`)
+            .fontSize(12)
+            .fontColor('#DCE2EE')
+        }
+        .width('100%')
+
+        Row() {
+          Text(this.t('已装分包 / 占用', 'Installed Packs / Size'))
+            .fontSize(12)
+            .fontColor('#8A94A8')
+            .layoutWeight(1)
+          Text(`${this.assetSummary?.installedCount ?? 0}/${this.assetSummary?.totalCount ?? 0}  (${formatBytesHuman(this.assetSummary?.installedUnpackedBytes ?? 0)})`)
+            .fontSize(12)
+            .fontColor('#DCE2EE')
+        }
+        .width('100%')
+
+        Row() {
+          Text(this.t('设备剩余空间', 'Device Free Space'))
+            .fontSize(12)
+            .fontColor('#8A94A8')
+            .layoutWeight(1)
+          Text(this.freeSpaceBytes > 0 ? formatBytesHuman(this.freeSpaceBytes) : '-')
+            .fontSize(12)
+            .fontColor('#DCE2EE')
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(12)
+      .backgroundColor('#1B202C')
+      .border({ width: 1, color: '#2B3344', radius: 8 })
+
+      Row({ space: 8 }) {
+        Button(this.assetVerifyBusy
+          ? this.t('正在校验...', 'Verifying...')
+          : this.t('校验资源完整性', 'Verify Integrity'))
+          .fontSize(13)
+          .height(36)
+          .layoutWeight(1)
+          .backgroundColor('#2C4A6B')
+          .fontColor('#FFFFFF')
+          .borderRadius(6)
+          .enabled(!this.assetVerifyBusy)
+          .onClick(() => {
+            this.onDeepVerifyAssets();
+          })
+
+        if (!this.confirmClearAssets) {
+          Button(this.t('清除资源重下', 'Clear & Re-download'))
+            .fontSize(13)
+            .height(36)
+            .layoutWeight(1)
+            .backgroundColor('#5B2A2A')
+            .fontColor('#F5B8B8')
+            .borderRadius(6)
+            .onClick(() => {
+              this.confirmClearAssets = true;
+            })
+        } else {
+          Button(this.t('确认清除并退出', 'Confirm Clear & Exit'))
+            .fontSize(13)
+            .height(36)
+            .layoutWeight(1)
+            .backgroundColor('#A82828')
+            .fontColor('#FFFFFF')
+            .fontWeight(FontWeight.Bold)
+            .borderRadius(6)
+            .onClick(() => {
+              this.onClearAndRedownloadAssets();
+            })
+        }
+      }
+      .width('100%')
+
+      if (this.confirmClearAssets) {
+        Text(this.t(
+          '警告：将删除沙箱内已解压的 ~3 GB 游戏资源并退出，下次打开将重新进入启动器下载（不会影响你的存档和 Mod）。',
+          'Warning: Deletes extracted ~3 GB game assets and exits to re-download on next launch (saves & mods are kept).'
+        ))
+          .fontSize(11)
+          .fontColor('#F5B8B8')
+          .width('100%')
+      }
+
+      if (this.assetTabMessage.length > 0) {
+        Column({ space: 8 }) {
+          Text(this.assetTabMessage)
+            .fontSize(12)
+            .fontColor(this.assetSummary?.ready ? '#68D391' : '#F5C27A')
+            .width('100%')
+
+          if (this.assetSummary && !this.assetSummary.ready) {
+            Button(this.t('退出并进入修复下载', 'Exit & Repair Missing Packs'))
+              .fontSize(12)
+              .height(32)
+              .backgroundColor('#D99B4E')
+              .fontColor('#11141B')
+              .fontWeight(FontWeight.Bold)
+              .borderRadius(6)
+              .onClick(() => {
+                this.exitToRestart();
+              })
+          }
+        }
+        .width('100%')
+        .padding(10)
+        .backgroundColor('#19202D')
+        .border({ width: 1, color: '#2F3B52', radius: 8 })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  private launcherScreen() {
+    Stack({ alignContent: Alignment.Center }) {
+      Scroll() {
+        Column({ space: 14 }) {
+          // Header
+          Row({ space: 10 }) {
+            Column({ space: 3 }) {
+              Text(this.t('空洞骑士：丝之歌 — 鸿蒙启动器', 'Hollow Knight: Silksong — Launcher'))
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+              Text(this.assetSummary?.manifest
+                ? `${this.t('资源版本', 'Assets')}: ${this.assetSummary.manifest.assetVersion}  ·  ASTC ${this.assetSummary.manifest.astcBlock} / ${this.assetSummary.manifest.bundleCompression.toUpperCase()}`
+                : this.t('未找到内置资源清单', 'Built-in asset manifest missing'))
+                .fontSize(12)
+                .fontColor('#9CA6B8')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            Button(this.lang === 'zh' ? 'EN' : '中文')
+              .fontSize(12)
+              .height(32)
+              .backgroundColor('#272E3E')
+              .fontColor('#E8C382')
+              .borderRadius(6)
+              .onClick(() => {
+                this.lang = this.lang === 'zh' ? 'en' : 'zh';
+                this.persistConfig();
+              })
+
+            Button(this.t('退出', 'Exit'))
+              .fontSize(12)
+              .height(32)
+              .backgroundColor('#353C4A')
+              .fontColor('#FFFFFF')
+              .borderRadius(6)
+              .onClick(() => {
+                this.pauseDownload();
+                this.exitToRestart();
+              })
+          }
+          .width('100%')
+
+          Divider().color('#2B3240')
+
+          // Summary metrics
+          Row({ space: 10 }) {
+            Column({ space: 3 }) {
+              Text(this.t('资源进度', 'Packs Ready'))
+                .fontSize(11)
+                .fontColor('#8A94A8')
+              Text(`${this.assetSummary?.installedCount ?? 0} / ${this.assetSummary?.totalCount ?? 0}`)
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+            }
+            .layoutWeight(1)
+            .padding(10)
+            .backgroundColor('#1B202C')
+            .borderRadius(8)
+            .alignItems(HorizontalAlign.Start)
+
+            Column({ space: 3 }) {
+              Text(this.t('待下载体积', 'Remaining'))
+                .fontSize(11)
+                .fontColor('#8A94A8')
+              Text(formatBytesHuman(this.assetSummary?.remainingDownloadBytes ?? 0))
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#E8C382')
+            }
+            .layoutWeight(1)
+            .padding(10)
+            .backgroundColor('#1B202C')
+            .borderRadius(8)
+            .alignItems(HorizontalAlign.Start)
+
+            Column({ space: 3 }) {
+              Text(this.t('设备剩余空间', 'Free Space'))
+                .fontSize(11)
+                .fontColor('#8A94A8')
+              Text(this.freeSpaceBytes > 0 ? formatBytesHuman(this.freeSpaceBytes) : '...')
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor((this.freeSpaceBytes > 0 && this.assetSummary &&
+                  this.freeSpaceBytes < (this.assetSummary.remainingUnpackedBytes + this.assetSummary.maxPendingPackBytes + 256 * 1024 * 1024))
+                  ? '#FC8181' : '#68D391')
+            }
+            .layoutWeight(1)
+            .padding(10)
+            .backgroundColor('#1B202C')
+            .borderRadius(8)
+            .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+
+          // Mirror selector
+          Column({ space: 8 }) {
+            Text(this.t('下载镜像源（失败时自动切换备源）', 'Download Mirror (auto-fallback on failure)'))
+              .fontSize(12)
+              .fontColor('#9CA6B8')
+              .width('100%')
+
+            Row({ space: 8 }) {
+              this.optionChip(
+                this.t('AtomGit (国内高速)', 'AtomGit (China)'),
+                this.selectedMirror === 'atomgit',
+                () => {
+                  this.selectedMirror = 'atomgit';
+                  this.persistConfig();
+                }
+              )
+              this.optionChip(
+                this.t('GitHub (国际备源)', 'GitHub (Global)'),
+                this.selectedMirror === 'github',
+                () => {
+                  this.selectedMirror = 'github';
+                  this.persistConfig();
+                }
+              )
+              this.optionChip(
+                this.t('自定义 URL', 'Custom URL'),
+                this.selectedMirror === 'custom',
+                () => {
+                  this.selectedMirror = 'custom';
+                  this.persistConfig();
+                }
+              )
+            }
+            .width('100%')
+
+            if (this.selectedMirror === 'custom') {
+              TextInput({
+                text: this.customMirrorUrl,
+                placeholder: this.t('输入资源基址，如 http://192.168.1.100:8765 或 http://127.0.0.1:8765', 'Base URL, e.g. http://192.168.1.100:8765')
+              })
+                .height(38)
+                .fontSize(13)
+                .fontColor('#FFFFFF')
+                .placeholderColor('#6E7788')
+                .backgroundColor('#1B202C')
+                .border({ width: 1, color: '#384152', radius: 6 })
+                .enabled(!this.dlBusy)
+                .onChange((val: string) => {
+                  this.customMirrorUrl = val;
+                })
+            }
+          }
+          .width('100%')
+
+          // Progress card
+          Column({ space: 8 }) {
+            Row() {
+              Text(this.dlMessage.length > 0
+                ? this.dlMessage
+                : this.t('首次游玩需下载并解压游戏资源包至应用沙箱（后续启动纯离线秒进）', 'Download & unpack game assets once into app sandbox (offline fast-launch thereafter)'))
+                .fontSize(12)
+                .fontColor(this.dlPhase === 'error' ? '#FC8181' : '#E2E6EE')
+                .layoutWeight(1)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+              if (this.dlBusy && this.dlSpeedBps > 0) {
+                Text(`${formatBytesHuman(this.dlSpeedBps)}/s`)
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#68D391')
+                  .margin({ left: 8 })
+              }
+            }
+            .width('100%')
+
+            if (this.dlPackTotal > 0 && (this.dlPhase === 'downloading' || this.dlPhase === 'verifying' || this.dlPhase === 'extracting')) {
+              Row() {
+                Text(`${this.dlPackFilename} (${this.dlPackIndex}/${this.dlTotalPacks})`)
+                  .fontSize(11)
+                  .fontColor('#9CA6B8')
+                  .layoutWeight(1)
+                Text(`${formatBytesHuman(this.dlPackDone)} / ${formatBytesHuman(this.dlPackTotal)}`)
+                  .fontSize(11)
+                  .fontColor('#9CA6B8')
+              }
+              .width('100%')
+
+              Progress({
+                value: Math.min(this.dlPackDone, this.dlPackTotal),
+                total: Math.max(1, this.dlPackTotal),
+                type: ProgressType.Linear,
+              })
+                .width('100%')
+                .height(6)
+                .color('#63B3ED')
+                .backgroundColor('#262E3D')
+            }
+
+            if (this.dlOverallTotal > 0) {
+              Row() {
+                Text(this.t('总进度', 'Overall Progress'))
+                  .fontSize(11)
+                  .fontColor('#9CA6B8')
+                  .layoutWeight(1)
+                Text(`${formatBytesHuman(this.dlOverallDone)} / ${formatBytesHuman(this.dlOverallTotal)} (${Math.min(100, Math.round((this.dlOverallDone * 100) / this.dlOverallTotal))}%)`)
+                  .fontSize(11)
+                  .fontColor('#E8C382')
+              }
+              .width('100%')
+
+              Progress({
+                value: Math.min(this.dlOverallDone, this.dlOverallTotal),
+                total: Math.max(1, this.dlOverallTotal),
+                type: ProgressType.Linear,
+              })
+                .width('100%')
+                .height(8)
+                .color('#D99B4E')
+                .backgroundColor('#262E3D')
+            }
+          }
+          .width('100%')
+          .padding(12)
+          .backgroundColor('#1B202C')
+          .border({ width: 1, color: '#2B3344', radius: 8 })
+
+          // Primary actions
+          Row({ space: 10 }) {
+            if (!this.dlBusy) {
+              Button(this.dlPhase === 'paused' || this.dlPhase === 'error'
+                ? this.t('继续下载资源', 'Resume Download')
+                : this.t('开始下载并启动游戏', 'Download & Launch'))
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .height(42)
+                .layoutWeight(1)
+                .backgroundColor('#D99B4E')
+                .fontColor('#11141B')
+                .borderRadius(8)
+                .enabled(this.assetSummary?.manifest !== null)
+                .onClick(() => {
+                  void this.startOrResumeDownload();
+                })
+            } else {
+              Button(this.t('暂停下载（保留断点）', 'Pause (Keep Resume Point)'))
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .height(42)
+                .layoutWeight(1)
+                .backgroundColor('#6B4423')
+                .fontColor('#FFFFFF')
+                .borderRadius(8)
+                .onClick(() => {
+                  this.pauseDownload();
+                })
+            }
+
+            Button(this.t('从本地导入分包 (.zip)', 'Import Local .zip'))
+              .fontSize(13)
+              .height(42)
+              .backgroundColor('#283449')
+              .fontColor('#E2E6EE')
+              .borderRadius(8)
+              .enabled(!this.dlBusy && this.assetSummary?.manifest !== null)
+              .onClick(() => {
+                void this.onImportLocalAssetPacks();
+              })
+          }
+          .width('100%')
+
+          // Pack checklist
+          if (this.assetSummary && this.assetSummary.items.length > 0) {
+            Column({ space: 6 }) {
+              ForEach(this.assetSummary.items, (item: PackCheckItem) => {
+                Row({ space: 8 }) {
+                  Text(item.pack.filename)
+                    .fontSize(12)
+                    .fontColor('#DCE2EE')
+                    .layoutWeight(1)
+                  Text(formatBytesHuman(item.pack.sizeBytes))
+                    .fontSize(11)
+                    .fontColor('#8A94A8')
+                  Text(this.packStatusLabel(item))
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.packStatusColor(item))
+                    .width(96)
+                    .textAlign(TextAlign.End)
+                }
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .backgroundColor('#171C26')
+                .borderRadius(6)
+              }, (item: PackCheckItem) => `${item.pack.id}-${item.status}-${item.partialBytes}`)
+            }
+            .width('100%')
+          }
+
+          Text(this.t(
+            '提示：每下载完 1 个分包会自动校验 SHA-256 并解压删除临时包，支持断点续传与离线混合导入。',
+            'Tip: Each pack is SHA-256 verified, unpacked, and temp-cleaned immediately; supports resume and offline ZIP import.'
+          ))
+            .fontSize(11)
+            .fontColor('#7D8799')
+            .width('100%')
+        }
+        .padding(22)
+      }
+      .width('92%')
+      .constraintSize({ maxWidth: 680, maxHeight: '92%' })
+      .backgroundColor('#F2141821')
+      .border({ width: 1, color: '#384152', radius: 14 })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#0B0E14')
+  }
+
+  build() {
+    Stack() {
+      if (!this.assetsReady) {
+        this.launcherScreen()
+      } else {
+        // Full-screen Vulkan game surface
+        XComponent({
+          id: 'silksong_game_surface',
+          type: XComponentType.SURFACE,
+          libraryname: 'ohos_bridge'
         })
-        .onMouse((e: MouseEvent) => {
-          e.stopPropagation();
-        })
-        .onClick(() => {
-          // Modal backdrop blocks clicks from reaching the game.
-        })
+          .width(LayoutPolicy.matchParent)
+          .height(LayoutPolicy.matchParent)
+          .backgroundColor('#000000')
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
+          .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+            [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+          .focusable(true)
+          .defaultFocus(true)
+          .parallelGesture(
+            TapGesture({ count: 1, fingers: 3 })
+              .onAction(() => {
+                this.toggleOverlay();
+              })
+          )
+
+        // Floating F10 / (LB+RB+Start) Configuration, Save, Mod & Asset Overlay
+        if (this.showOverlay) {
+          Stack({ alignContent: Alignment.Center }) {
+            Scroll() {
+              Column({ space: 14 }) {
+                // Header
+                Row({ space: 8 }) {
+                  Column({ space: 3 }) {
+                    Text(this.t('空洞骑士：丝之歌 — 控制面板', 'Hollow Knight: Silksong — Overlay'))
+                      .fontSize(18)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor('#FFFFFF')
+                    Text(this.statusText)
+                      .fontSize(12)
+                      .fontColor('#9CA6B8')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Button(this.lang === 'zh' ? 'EN' : '中文')
+                    .fontSize(12)
+                    .height(32)
+                    .backgroundColor('#272E3E')
+                    .fontColor('#E8C382')
+                    .borderRadius(6)
+                    .onClick(() => {
+                      this.lang = this.lang === 'zh' ? 'en' : 'zh';
+                      this.persistConfig();
+                      this.refreshStatus();
+                    })
+
+                  Button(this.t('关闭 (Esc)', 'Close (Esc)'))
+                    .fontSize(12)
+                    .height(32)
+                    .backgroundColor('#353C4A')
+                    .fontColor('#FFFFFF')
+                    .borderRadius(6)
+                    .onClick(() => {
+                      this.toggleOverlay();
+                    })
+                }
+                .width('100%')
+
+                // Tab Bar
+                Row({ space: 8 }) {
+                  this.tabButton(0, this.t('显示与性能', 'Display & Perf'))
+                  this.tabButton(1, this.t('存档管理', 'Saves'))
+                  this.tabButton(2, this.t('模组管理', 'Mods'))
+                  this.tabButton(3, this.t('资源管理', 'Assets'))
+                }
+                .width('100%')
+
+                Divider().color('#2B3240')
+
+                // Active Tab Content
+                if (this.activeTab === 0) {
+                  this.displayPerfTab()
+                } else if (this.activeTab === 1) {
+                  this.savesTab()
+                } else if (this.activeTab === 2) {
+                  this.modsTab()
+                } else {
+                  this.assetsTab()
+                }
+
+                Divider().color('#272E3C')
+
+                Text(this.t(
+                  '快捷键：F10 / LB+RB+Start / 三指轻点 呼出菜单  |  F11 / Alt+Enter 切换全屏  |  Esc 关闭',
+                  'Shortcuts: F10 / LB+RB+Start / 3-Finger Tap = Menu  |  F11 / Alt+Enter = Fullscreen  |  Esc = Close'
+                ))
+                  .fontSize(11)
+                  .fontColor('#7D8799')
+              }
+              .padding(22)
+            }
+            .width('92%')
+            .constraintSize({ maxWidth: 620, maxHeight: '90%' })
+            .backgroundColor('#EE141821')
+            .border({ width: 1, color: '#384152', radius: 12 })
+            .onClick(() => {
+              // Absorb panel background clicks.
+            })
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#99000000')
+          .onTouch((e: TouchEvent) => {
+            e.stopPropagation();
+          })
+          .onMouse((e: MouseEvent) => {
+            e.stopPropagation();
+          })
+          .onClick(() => {
+            // Modal backdrop blocks clicks from reaching the game.
+          })
+        }
       }
     }
     .width(LayoutPolicy.matchParent)
@@ -1430,6 +2179,9 @@ struct Index {
       this.altPressed = false;
     })
     .onKeyEvent((event: KeyEvent): boolean => {
+      if (!this.assetsReady) {
+        return false;
+      }
       if (this.showOverlay) {
         return true;
       }

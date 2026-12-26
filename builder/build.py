@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-Unified Silksong HarmonyOS 7 Route-B Build Orchestrator (Phase 2+).
+Unified Silksong HarmonyOS 7 Single-HAP Launcher + Remote Assets Build Orchestrator.
 
 Chains:
-  1. Offline bundle ASTC_4x4 transcoding + Vulkan shader stripping (`AssetTranscoder`)
+  1. Offline bundle ASTC transcoding + LZ4 compression + Vulkan shader stripping (`AssetTranscoder`)
   2. Managed patch compile + Mono.Cecil weaving + IL2CPP AArch64 + patchelf relink (`build_il2cpp.py`)
   3. Player image staging + catalog.bin repointing + uncompressed `data.apk` packing
-  4. Multi-HSP asset pack partitioning (`assets_pack_1..6`, hardlinked)
-  5. DevEco `hvigorw` build & signing (`entry.hap` + `assets_pack_1..6.hsp`)
-  6. Static ELF symbol closure verification against built native-shim `.so`s
+  4. Deterministic remote asset ZIP packaging (`<=490 MB` per pack) + baked `assets-manifest.json`
+  5. DevEco `hvigorw` single-HAP build (`entry-default-unsigned.hap`, `< 2 GB`)
+  6. Stage release artifacts into `dist/release/` + `SHA256SUMS.txt`
+  7. Static ELF symbol closure verification against built native-shim `.so`s
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -25,8 +27,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "builder"))
 
 import build_il2cpp  # noqa: E402
+import package_remote_assets  # noqa: E402
 import setup_tools  # noqa: E402
-import stage_hsp_packs  # noqa: E402
 
 
 def merge_entrypoints(
@@ -147,6 +149,16 @@ def write_compiled_mods_manifest(
     )
 
 
+def detect_unity_version(data_src: Path) -> str:
+    ggm = data_src / "globalgamemanagers"
+    if not ggm.is_file():
+        return ""
+    raw = ggm.read_bytes()[:4096]
+    import re
+    m = re.search(rb"(\d{4}\.\d+\.\d+[a-z]\d+)", raw)
+    return m.group(1).decode("ascii") if m else ""
+
+
 def pack_data_apk(player_img_dir: Path, out_apk: Path) -> None:
     out_apk.parent.mkdir(parents=True, exist_ok=True)
     tmp_apk = out_apk.with_suffix(".apk.tmp")
@@ -161,18 +173,18 @@ def pack_data_apk(player_img_dir: Path, out_apk: Path) -> None:
     if out_apk.exists():
         out_apk.unlink()
     tmp_apk.rename(out_apk)
-    print(f"[build] Packed {count} files -> {out_apk} ({out_apk.stat().st_size / (1024*1024):.2f} MB)")
+    print(f"[build] Packed {count} files -> {out_apk} ({out_apk.stat().st_size / (1024*1024):.2f} MiB)")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Unified Silksong HarmonyOS 7 Route-B builder.")
+    parser = argparse.ArgumentParser(description="Unified Silksong HarmonyOS 7 Single-HAP + Remote Assets builder.")
     parser.add_argument("--skip-bundles", action="store_true", help="Skip bundle ASTC transcoding")
     parser.add_argument("--skip-il2cpp", action="store_true", help="Skip Managed patch + IL2CPP compile")
-    parser.add_argument("--skip-hsp-stage", action="store_true", help="Skip multi-HSP hardlink staging")
-    parser.add_argument("--rebalance-hsp", action="store_true", help="Rebalance all HSP packs from scratch (ignores sticky assignment)")
-    parser.add_argument("--only-entry", action="store_true", help="Assemble/deploy only entry.hap (skip assembleHsp)")
-    parser.add_argument("--dirty-hsp", action="store_true", help="Deploy only dirty/changed HSP packs alongside entry.hap")
-    parser.add_argument("--skip-hap", action="store_true", help="Skip hvigor build")
+    parser.add_argument("--skip-asset-packs", action="store_true", help="Skip remote asset ZIP packaging")
+    parser.add_argument("--rebalance-packs", action="store_true", help="Ignore sticky pack assignment and rebalance remote ZIP packs")
+    parser.add_argument("--skip-hap", action="store_true", help="Skip hvigor single-HAP build")
+    parser.add_argument("--unsigned", action="store_true", help="Build unsigned HAP only (skip local signing injection)")
+    parser.add_argument("--build-mode", default="release", choices=["debug", "release"], help="Hvigor buildMode (default: release)")
     parser.add_argument("--deploy", action="store_true", help="Install & launch via scripts/deploy_hdc.py after build")
     parser.add_argument("--clean", action="store_true", help="Clean hvigor build before assembling")
     parser.add_argument("--check-mods", action="store_true", help="Pre-check mods/bepinex/*.dll compatibility with ModWeaver and exit (~5s)")
@@ -184,11 +196,15 @@ def main() -> int:
     parser.add_argument("--steam-qr", action="store_true", help="Use Steam Mobile QR login for --fetch-depot")
     parser.add_argument("--depot-dir", type=Path, help="Optional output directory for --fetch-depot")
     parser.add_argument("--astcenc", type=Path, default=None, help="Explicit path to astcenc binary (auto-detected if omitted)")
-    parser.add_argument("--astc-block", default="4x4", choices=["4x4", "5x5", "6x6", "8x8"], help="ASTC block size (4x4=lossless-grade default, 5x5/6x6=smaller storage)")
+    parser.add_argument("--astc-block", default="4x4", choices=["4x4", "5x5", "6x6", "8x8"], help="ASTC block size (default: 4x4 lossless-grade)")
     parser.add_argument("--astc-quality", default="medium", choices=["fast", "medium", "thorough"], help="astcenc quality preset")
-    parser.add_argument("--bundle-compression", default="lz4", choices=["lz4", "none", "lzma"], help="UnityFS bundle compression (lz4 halves storage with zero visual loss)")
+    parser.add_argument("--bundle-compression", default="lz4", choices=["lz4", "none", "lzma"], help="UnityFS bundle compression (default: lz4)")
     parser.add_argument("--catalog-root", default="/data/storage/el2/base/haps/entry/files/aa")
-    parser.add_argument("--num-packs", type=int, default=6)
+    parser.add_argument("--max-pack-mb", type=int, default=490, help="Max remote asset ZIP size in MB (default: 490)")
+    parser.add_argument("--release-tag", default=package_remote_assets.default_release_tag(), help="Release tag baked into assets-manifest.json mirror URLs")
+    parser.add_argument("--release-dir", type=Path, default=package_remote_assets.DEFAULT_RELEASE_DIR, help="Output directory for unsigned HAP + remote asset ZIPs")
+    parser.add_argument("--atomgit-repo", default=package_remote_assets.DEFAULT_ATOMGIT_REPO)
+    parser.add_argument("--github-repo", default=package_remote_assets.DEFAULT_GITHUB_REPO)
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     args = parser.parse_args()
 
@@ -220,6 +236,7 @@ def main() -> int:
 
     env = build_il2cpp.resolve_env(build_il2cpp.load_dotenv(REPO_ROOT / ".env"))
     data_src = build_il2cpp.find_data_dir(env["game_dir"])
+    unity_ver = detect_unity_version(data_src)
     transcoder_dll = build_asset_transcoder()
     cache_dir = REPO_ROOT / "build" / "asset_cache"
 
@@ -283,28 +300,66 @@ def main() -> int:
         check=True,
     )
 
-    pack_data_apk(player_img, REPO_ROOT / "ohos-shell" / "entry" / "src" / "main" / "resources" / "resfile" / "data.apk")
+    resfile_dir = REPO_ROOT / "ohos-shell" / "entry" / "src" / "main" / "resources" / "resfile"
+    pack_data_apk(player_img, resfile_dir / "data.apk")
     write_compiled_mods_manifest(
         build_il2cpp.WOVEN_MODS_MANIFEST,
         REPO_ROOT / "mods" / "csharp",
-        REPO_ROOT / "ohos-shell" / "entry" / "src" / "main" / "resources" / "resfile" / "compiled_mods.json",
+        resfile_dir / "compiled_mods.json",
     )
 
-    if not args.skip_hsp_stage:
-        stage_hsp_packs.stage_packs(
-            REPO_ROOT / "build" / "staged_aa",
-            num_packs=args.num_packs,
-            max_pack_mib=1792,
-            rebalance=args.rebalance_hsp,
+    release_dir = args.release_dir.resolve()
+    if not args.skip_asset_packs:
+        package_remote_assets.package_remote_assets(
+            aa_src=REPO_ROOT / "build" / "staged_aa",
+            release_dir=release_dir,
+            resfile_manifest_path=resfile_dir / "assets-manifest.json",
+            release_tag=args.release_tag,
+            max_pack_mb=args.max_pack_mb,
+            rebalance=args.rebalance_packs,
+            atomgit_repo=args.atomgit_repo,
+            github_repo=args.github_repo,
+            astc_block=args.astc_block,
+            bundle_compression=args.bundle_compression,
+            unity_version=unity_ver,
         )
+    elif not (resfile_dir / "assets-manifest.json").is_file():
+        release_manifest = release_dir / "assets-manifest.json"
+        if release_manifest.is_file():
+            shutil.copy2(release_manifest, resfile_dir / "assets-manifest.json")
+            print(f"[build] Reused existing manifest -> {resfile_dir / 'assets-manifest.json'}")
+        else:
+            raise FileNotFoundError(
+                "Missing assets-manifest.json in resfile/ and dist/release/. "
+                "Re-run without --skip-asset-packs once to generate remote asset packs and manifest."
+            )
 
     if not args.skip_hap:
-        hap_cmd = [sys.executable, str(REPO_ROOT / "scripts" / "build_hap.py")]
+        hap_cmd = [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "build_hap.py"),
+            "--mode",
+            args.build_mode,
+        ]
         if args.clean:
             hap_cmd.append("--clean")
-        if not args.only_entry:
-            hap_cmd.append("--with-hsp")
+        if args.unsigned:
+            hap_cmd.append("--unsigned")
         subprocess.run(hap_cmd, check=True)
+
+        # Copy unsigned single launcher HAP into dist/release/ for upload to HAP Store / Releases
+        unsigned_src = (
+            REPO_ROOT / "ohos-shell" / "entry" / "build" / "default" / "outputs" / "default" / "entry-default-unsigned.hap"
+        )
+        if unsigned_src.is_file():
+            release_dir.mkdir(parents=True, exist_ok=True)
+            dst_hap = release_dir / "entry-default-unsigned.hap"
+            shutil.copy2(unsigned_src, dst_hap)
+            print(
+                f"[build] Staged unsigned single HAP -> {dst_hap} "
+                f"({dst_hap.stat().st_size / (1024*1024):.2f} MiB)"
+            )
+            package_remote_assets.write_release_checksums(release_dir)
 
         # Verify symbol closure against freshly compiled native-shim .so binaries
         libs_out = REPO_ROOT / "ohos-shell" / "entry" / "libs" / "arm64-v8a"
@@ -312,10 +367,6 @@ def main() -> int:
 
     if args.deploy:
         dep_cmd = [sys.executable, str(REPO_ROOT / "scripts" / "deploy_hdc.py")]
-        if args.dirty_hsp and not args.only_entry:
-            dep_cmd.append("--dirty-hsp")
-        elif not args.only_entry:
-            dep_cmd.append("--with-hsp")
         subprocess.run(dep_cmd, check=True)
 
     return 0

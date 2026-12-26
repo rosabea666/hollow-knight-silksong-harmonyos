@@ -11,7 +11,7 @@
     "wait-for-native-debugger=0",
     "hdr-display-enabled=0",
     "single-instance=",
-    "build-guid=2ccf9b1bbe8245dc93cbfe5d9b0f939d"
+    "build-guid=15a29228c620460c8ac4f40255e4ed03"
   ],
   "unity": {
     "header_unity_version": "6000.0.61f1",
@@ -2656,28 +2656,28 @@
     "mono_bleeding_edge_mb": 6.13,
     "addressables_total_files": 2230,
     "addressables_bundle_count": 2226,
-    "addressables_total_bytes": 9772484832,
-    "addressables_total_gb": 9.101,
+    "addressables_total_bytes": 9772666934,
+    "addressables_total_gb": 9.102,
     "addressables_bundles_gb": 9.099,
     "addressables_subdirs": [
       {
         "name": "AddressablesLink",
         "files": 1,
-        "bytes": 126088,
+        "bytes": 126526,
         "mb": 0.12
       },
       {
         "name": "StandaloneLinux64",
         "files": 2226,
-        "bytes": 9769697552,
-        "mb": 9317.11
+        "bytes": 9769879216,
+        "mb": 9317.28
       }
     ],
     "addressables_linux64_groups": [
       {
         "group": "<root>",
         "files": 1210,
-        "mb": 4345.01
+        "mb": 4345.02
       },
       {
         "group": "atlases_assets_assets",
@@ -2702,7 +2702,7 @@
       {
         "group": "scenes_scenes_scenes",
         "files": 662,
-        "mb": 2887.53
+        "mb": 2887.69
       }
     ],
     "estimated_single_hap_gb": 9.471,

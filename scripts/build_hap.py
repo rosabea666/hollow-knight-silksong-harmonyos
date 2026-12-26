@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-Cross-platform HarmonyOS 7 HAP Builder (Phase 1+ Task 1.2).
+Cross-platform HarmonyOS 7 Single-HAP Builder.
 
-Invokes DevEco Studio's `hvigorw.bat` / `hvigorw` to assemble and sign `.hap`.
+Invokes DevEco Studio's `hvigorw.bat` / `hvigorw` to assemble the lightweight
+single launcher `entry.hap` (< 2 GB).
+
 Security guardrail:
   - Keeps `ohos-shell/build-profile.json5` clean (`signingConfigs: []`) in Git.
-  - Temporarily injects local gitignored `ohos-shell/signing.local.json5` during
-    the build and ALWAYS restores the clean `build-profile.json5` in a `finally:` block.
+  - Temporarily injects local gitignored `ohos-shell/signing.local.json5` when
+    signing is requested (for local `hdc` testing) and ALWAYS restores the clean
+    `build-profile.json5` in a `finally:` block.
 """
 
 from __future__ import annotations
@@ -15,7 +18,6 @@ import argparse
 import os
 import platform
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -30,6 +32,7 @@ ICON_TARGETS = [
     SHELL_DIR / "AppScope" / "resources" / "base" / "media" / "app_icon.png",
     SHELL_DIR / "entry" / "src" / "main" / "resources" / "base" / "media" / "startIcon.png",
 ]
+HAP_SIZE_LIMIT_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB hard limit
 
 
 def load_dotenv(env_path: Path) -> dict[str, str]:
@@ -83,13 +86,11 @@ def inject_local_signing(original_text: str, signing_file: Path) -> str | None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build & sign HarmonyOS 7 .hap via hvigorw.")
+    parser = argparse.ArgumentParser(description="Build HarmonyOS 7 lightweight single entry .hap via hvigorw.")
     parser.add_argument("--product", default="default", help="Hvigor product name (default: default)")
-    parser.add_argument("--mode", default="debug", choices=["debug", "release"], help="Build mode (default: debug)")
+    parser.add_argument("--mode", default="release", choices=["debug", "release"], help="Build mode (default: release)")
     parser.add_argument("--clean", action="store_true", help="Run hvigor clean before assembleHap")
-    parser.add_argument("--unsigned", action="store_true", help="Skip local signing injection")
-    parser.add_argument("--with-hsp", action="store_true", help="Also run assembleHsp for multi-HSP asset packs")
-    parser.add_argument("--only-hsp", action="store_true", help="Build only HSP asset packs (assembleHsp)")
+    parser.add_argument("--unsigned", action="store_true", help="Skip local signing injection (output unsigned HAP only)")
     args = parser.parse_args()
 
     env_file = load_dotenv(REPO_ROOT / ".env")
@@ -129,15 +130,14 @@ def main() -> int:
             if patched is not None:
                 BUILD_PROFILE.write_text(patched, encoding="utf-8")
                 injected = True
-                print(f"[build_hap] Injected local signing from {LOCAL_SIGNING.name} (will auto-restore clean build-profile.json5)")
+                print(
+                    f"[build_hap] Injected local signing from {LOCAL_SIGNING.name} "
+                    "(both unsigned and signed HAP will be produced; build-profile.json5 auto-restores)"
+                )
             else:
-                print(f"[build_hap] WARN: {LOCAL_SIGNING.name} not found; building unsigned HAP.", file=sys.stderr)
+                print(f"[build_hap] Info: {LOCAL_SIGNING.name} not found; building unsigned HAP.", file=sys.stderr)
 
-        tasks = ["clean"] if args.clean else []
-        if not args.only_hsp:
-            tasks.append("assembleHap")
-        if args.with_hsp or args.only_hsp:
-            tasks.append("assembleHsp")
+        tasks = ["clean", "assembleHap"] if args.clean else ["assembleHap"]
         cmd = [
             str(hvigor),
             "--mode",
@@ -162,10 +162,22 @@ def main() -> int:
     out_dir = SHELL_DIR / "entry" / "build" / args.product / "outputs" / args.product
     signed_hap = out_dir / f"entry-{args.product}-signed.hap"
     unsigned_hap = out_dir / f"entry-{args.product}-unsigned.hap"
-    final_hap = signed_hap if signed_hap.is_file() else unsigned_hap
-    if final_hap.is_file():
-        size_mb = final_hap.stat().st_size / (1024 * 1024)
-        print(f"[build_hap] OK: {final_hap} ({size_mb:.2f} MB)")
+
+    found_any = False
+    for label, p in (("unsigned", unsigned_hap), ("signed", signed_hap)):
+        if p.is_file():
+            found_any = True
+            size_bytes = p.stat().st_size
+            size_mb = size_bytes / (1024 * 1024)
+            print(f"[build_hap] OK ({label}): {p} ({size_mb:.2f} MiB)")
+            if size_bytes >= HAP_SIZE_LIMIT_BYTES:
+                print(
+                    f"[build_hap] FAIL: {p.name} ({size_mb:.2f} MiB) exceeds the 2 GiB single-HAP limit!",
+                    file=sys.stderr,
+                )
+                return 1
+
+    if found_any:
         return 0
     print(f"[build_hap] FAIL: no .hap found under {out_dir}", file=sys.stderr)
     return 1

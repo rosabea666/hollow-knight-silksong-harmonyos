@@ -1,93 +1,32 @@
-import { UIAbility, Want, AbilityConstant, application } from '@kit.AbilityKit';
+import { UIAbility, Want, AbilityConstant } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { fileIo as fs } from '@kit.CoreFileKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import ohosBridge from 'libohos_bridge.so';
+import { checkAssetsStatus, registerVfsPacks } from '../utils/AssetDownloader';
 
 const DOMAIN = 0xD001100;
 const TAG = 'OHOSBridge';
-const ASSET_PACK_COUNT = 6;
-
-interface ModEntryConfig {
-  id: string;
-  name: string;
-  enabled: boolean;
-}
-
-interface ModsConfigFile {
-  version: number;
-  mods: Array<ModEntryConfig>;
-}
 
 export default class GameAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    hilog.info(DOMAIN, TAG, 'GameAbility onCreate (resDir=%{public}s, filesDir=%{public}s)',
-      this.context.resourceDir, this.context.filesDir);
+    hilog.info(DOMAIN, TAG, 'GameAbility onCreate (resDir=%{public}s, filesDir=%{public}s, cacheDir=%{public}s)',
+      this.context.resourceDir, this.context.filesDir, this.context.cacheDir);
     AppStorage.setOrCreate('filesDir', this.context.filesDir);
     AppStorage.setOrCreate('resourceDir', this.context.resourceDir);
+    AppStorage.setOrCreate('cacheDir', this.context.cacheDir);
     ohosBridge.setSandboxPaths(this.context.resourceDir, this.context.filesDir);
-    void this.resolveAssetPacks();
-  }
 
-  private async resolveAssetPacks(): Promise<void> {
-    const packDirs: Array<string> = [];
-    try {
-      // 1) High-priority enabled asset mods under <filesDir>/mods/<id>/aa/...
-      const filesDir = this.context.filesDir;
-      const modsCfgPath = `${filesDir}/mods-config.json`;
-      try {
-        if (fs.accessSync(modsCfgPath)) {
-          const raw = fs.readTextSync(modsCfgPath);
-          const cfg = JSON.parse(raw) as ModsConfigFile;
-          if (cfg && Array.isArray(cfg.mods)) {
-            for (let i = 0; i < cfg.mods.length; i++) {
-              const mod = cfg.mods[i];
-              if (!mod || !mod.enabled || !mod.id || mod.id.includes('/') || mod.id.includes('..')) {
-                continue;
-              }
-              const modRoot = `${filesDir}/mods/${mod.id}`;
-              const modAa = `${modRoot}/aa`;
-              if (fs.accessSync(modAa)) {
-                packDirs.push(modRoot);
-                hilog.info(DOMAIN, TAG, 'Mounted enabled asset mod [%{public}s] -> %{public}s', mod.name, modRoot);
-              }
-            }
-          }
-        }
-      } catch (err) {
-        hilog.warn(DOMAIN, TAG, 'Failed to load mods-config.json: %{public}s', String(err));
-      }
-
-      // 2) Incremental game patch override directory (<filesDir>/aa_override/aa/...)
-      const patchRoot = `${filesDir}/aa_override`;
-      try {
-        if (fs.accessSync(`${patchRoot}/aa`)) {
-          packDirs.push(patchRoot);
-          hilog.info(DOMAIN, TAG, 'Mounted incremental aa_override -> %{public}s', patchRoot);
-        }
-      } catch (_e) {
-        // Optional override directory not present.
-      }
-
-      // 3) Base multi-HSP asset packs (assets_pack_1..6)
-      for (let i = 1; i <= ASSET_PACK_COUNT; i++) {
-        const modName = `assets_pack_${i}`;
-        try {
-          const modCtx = await application.createModuleContext(this.context, modName);
-          if (modCtx.resourceDir && modCtx.resourceDir.length > 0) {
-            packDirs.push(modCtx.resourceDir);
-            hilog.info(DOMAIN, TAG, 'Resolved %{public}s resourceDir=%{public}s', modName, modCtx.resourceDir);
-          } else {
-            hilog.warn(DOMAIN, TAG, 'Resolved %{public}s with empty resourceDir', modName);
-          }
-        } catch (err) {
-          hilog.warn(DOMAIN, TAG, 'createModuleContext failed for %{public}s: %{public}s', modName, String(err));
-        }
-      }
-    } finally {
-      hilog.info(DOMAIN, TAG, 'Registering %{public}d asset/mod pack dir(s) with native host', packDirs.length);
-      ohosBridge.setAssetPackDirs(packDirs);
+    // If remote assets are already extracted and match the baked manifest,
+    // pre-register VFS immediately for zero-latency offline launch.
+    // Otherwise, Index.ets displays the launcher UI and calls registerVfsPacks()
+    // right before mounting the game XComponent.
+    const status = checkAssetsStatus(this.context.resourceDir, this.context.filesDir, this.context.cacheDir, false);
+    if (status.ready) {
+      registerVfsPacks(this.context.filesDir);
+    } else {
+      hilog.info(DOMAIN, TAG, 'Assets pending (%{public}d/%{public}d installed); deferring VFS mount to Launcher UI',
+        status.installedCount, status.totalCount);
     }
   }
 

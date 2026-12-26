@@ -1,9 +1,0 @@
-{
-  "name": "assets_pack_4",
-  "version": "1.0.0",
-  "description": "Silksong asset pack 4",
-  "main": "Index.ets",
-  "author": "",
-  "license": "Apache-2.0",
-  "dependencies": {}
-}

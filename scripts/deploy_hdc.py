@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """
-Deploy signed HarmonyOS 7 .hap (and optional asset .hsp packages) to MatePad Edge
-via `hdc install -r` and launch `GameAbility` via `aa start`.
+Deploy signed HarmonyOS 7 single launcher `.hap` to a connected device via
+`hdc install -r` and launch `GameAbility` via `aa start`.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import platform
 import shutil
@@ -64,11 +63,8 @@ def resolve_target(hdc: Path, explicit: str | None, env_file: dict[str, str]) ->
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Install signed .hap and launch GameAbility on MatePad Edge.")
+    parser = argparse.ArgumentParser(description="Install signed single launcher .hap and launch GameAbility.")
     parser.add_argument("--hap", type=Path, default=DEFAULT_HAP, help=f"Signed .hap path (default: {DEFAULT_HAP})")
-    parser.add_argument("--hsp", type=Path, action="append", default=[], help="Additional .hsp asset package(s)")
-    parser.add_argument("--with-hsp", action="store_true", help="Auto-discover signed assets_pack_*.hsp packages")
-    parser.add_argument("--dirty-hsp", action="store_true", help="Only install HSP packs marked dirty in build/staged_aa_manifest.json")
     parser.add_argument("--bundle", default=DEFAULT_BUNDLE, help=f"Bundle name (default: {DEFAULT_BUNDLE})")
     parser.add_argument("--ability", default=DEFAULT_ABILITY, help=f"Ability name (default: {DEFAULT_ABILITY})")
     parser.add_argument("--target", help="Explicit hdc target ID")
@@ -93,29 +89,8 @@ def main() -> int:
         if not args.hap.is_file():
             print(f"[deploy_hdc] FAIL: HAP not found at {args.hap}. Run `python scripts/build_hap.py` first.", file=sys.stderr)
             return 1
-        hsp_list = list(args.hsp)
-        if args.with_hsp or args.dirty_hsp:
-            dirty_set: set[str] | None = None
-            if args.dirty_hsp and not args.with_hsp:
-                manifest_path = REPO_ROOT / "build" / "staged_aa_manifest.json"
-                if manifest_path.is_file():
-                    mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
-                    dirty_set = set(mdata.get("dirtyPacks", []))
-                    print(f"[deploy_hdc] Dirty HSP filter: {sorted(dirty_set) if dirty_set else 'NONE (entry-only deploy)'}")
-                else:
-                    dirty_set = set()
-            discovered = sorted((REPO_ROOT / "ohos-shell").glob("assets_pack_*/build/default/outputs/default/*-signed.hsp"))
-            if not discovered and args.with_hsp:
-                print("[deploy] WARNING: --with-hsp requested but no signed assets_pack_*.hsp found", file=sys.stderr)
-            for p in discovered:
-                mod_name = p.parents[4].name
-                if dirty_set is not None and mod_name not in dirty_set:
-                    continue
-                if p not in hsp_list:
-                    hsp_list.append(p)
-        install_pkgs = [str(args.hap), *[str(h) for h in hsp_list]]
-        print(f"[deploy_hdc] Installing onto {target}: {', '.join(Path(p).name for p in install_pkgs)}")
-        proc = subprocess.run([*base, "install", "-r", *install_pkgs], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        print(f"[deploy_hdc] Installing onto {target}: {args.hap.name}")
+        proc = subprocess.run([*base, "install", "-r", str(args.hap)], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.stdout:
             print(proc.stdout.strip())
         if proc.stderr:
@@ -144,7 +119,7 @@ def main() -> int:
         combined = f"{launch.stdout}\n{launch.stderr}"
         if launch.returncode != 0 or "error:" in combined.lower() or "failed to start" in combined.lower():
             if "10106102" in combined or "screen is locked" in combined.lower():
-                print("[deploy_hdc] HINT: Device screen is locked. Please unlock MatePad Edge and retry.", file=sys.stderr)
+                print("[deploy_hdc] HINT: Device screen is locked. Please unlock the device and retry.", file=sys.stderr)
             return launch.returncode or 1
 
     print("[deploy_hdc] OK")
