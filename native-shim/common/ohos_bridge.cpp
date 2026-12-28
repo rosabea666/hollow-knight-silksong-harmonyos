@@ -42,6 +42,7 @@ static OH_NativeXComponent* g_native_xc = nullptr;
 static std::mutex g_tsfn_mu;
 static napi_threadsafe_function g_overlay_tsfn = nullptr;
 static napi_threadsafe_function g_quit_tsfn = nullptr;
+static napi_threadsafe_function g_phys_pad_tsfn = nullptr;
 static std::atomic<bool> g_overlay_open{false};
 static std::atomic<float> g_last_mouse_x{0.0f};
 static std::atomic<float> g_last_mouse_y{0.0f};
@@ -85,6 +86,29 @@ static void OnGamepadOverlayToggle() {
     std::lock_guard<std::mutex> lk(g_tsfn_mu);
     if (g_overlay_tsfn != nullptr) {
         napi_call_threadsafe_function(g_overlay_tsfn, nullptr, napi_tsfn_nonblocking);
+    }
+}
+
+static void CallJsPhysicalPadCount(napi_env env, napi_value js_cb, void* context, void* data) {
+    (void)context;
+    int32_t count = static_cast<int32_t>(reinterpret_cast<intptr_t>(data));
+    if (env != nullptr && js_cb != nullptr) {
+        napi_value undef = nullptr;
+        napi_get_undefined(env, &undef);
+        napi_value arg = nullptr;
+        napi_create_int32(env, count, &arg);
+        napi_value res = nullptr;
+        napi_call_function(env, undef, js_cb, 1, &arg, &res);
+    }
+}
+
+static void OnPhysicalPadCountChanged(int32_t count) {
+    std::lock_guard<std::mutex> lk(g_tsfn_mu);
+    if (g_phys_pad_tsfn != nullptr) {
+        napi_call_threadsafe_function(
+            g_phys_pad_tsfn,
+            reinterpret_cast<void*>(static_cast<intptr_t>(count)),
+            napi_tsfn_nonblocking);
     }
 }
 
@@ -431,6 +455,128 @@ static napi_value RegisterQuitCallback(napi_env env, napi_callback_info info) {
     return undef;
 }
 
+static napi_value OnTouchEvent(napi_env env, napi_callback_info info) {
+    size_t argc = 5;
+    napi_value args[5];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc >= 4) {
+        int32_t action = 0;
+        int32_t pointer_id = 0;
+        double x = 0.0;
+        double y = 0.0;
+        int64_t ts = 0;
+        napi_get_value_int32(env, args[0], &action);
+        napi_get_value_int32(env, args[1], &pointer_id);
+        napi_get_value_double(env, args[2], &x);
+        napi_get_value_double(env, args[3], &y);
+        if (argc >= 5) {
+            napi_get_value_int64(env, args[4], &ts);
+        }
+        unity_host::on_touch_event(action, pointer_id, static_cast<float>(x), static_cast<float>(y), ts);
+    }
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value SetVirtualGamepadEnabled(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    bool enabled = false;
+    if (argc >= 1) napi_get_value_bool(env, args[0], &enabled);
+    ohos_gamepad::set_virtual_gamepad_enabled(enabled);
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value SetVirtualGamepadButton(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc >= 2) {
+        int32_t keycode = 0;
+        bool down = false;
+        napi_get_value_int32(env, args[0], &keycode);
+        napi_get_value_bool(env, args[1], &down);
+        ohos_gamepad::virtual_gamepad_button(keycode, down);
+    }
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value SetVirtualGamepadStick(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc >= 3) {
+        int32_t stick_id = 0;
+        double x = 0.0;
+        double y = 0.0;
+        napi_get_value_int32(env, args[0], &stick_id);
+        napi_get_value_double(env, args[1], &x);
+        napi_get_value_double(env, args[2], &y);
+        ohos_gamepad::virtual_gamepad_stick(stick_id, static_cast<float>(x), static_cast<float>(y));
+    }
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value SetVirtualGamepadDpad(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc >= 2) {
+        double hx = 0.0;
+        double hy = 0.0;
+        napi_get_value_double(env, args[0], &hx);
+        napi_get_value_double(env, args[1], &hy);
+        ohos_gamepad::virtual_gamepad_dpad(static_cast<float>(hx), static_cast<float>(hy));
+    }
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value ReleaseVirtualGamepadInputs(napi_env env, napi_callback_info info) {
+    (void)info;
+    ohos_gamepad::release_virtual_gamepad_inputs();
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value GetPhysicalGamepadCount(napi_env env, napi_callback_info info) {
+    (void)info;
+    napi_value out;
+    napi_create_int32(env, ohos_gamepad::physical_connected_count(), &out);
+    return out;
+}
+
+static napi_value RegisterPhysicalPadCallback(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc >= 1) {
+        napi_value res_name = nullptr;
+        napi_create_string_utf8(env, "PhysicalPadCount", NAPI_AUTO_LENGTH, &res_name);
+        std::lock_guard<std::mutex> lk(g_tsfn_mu);
+        if (g_phys_pad_tsfn != nullptr) {
+            napi_release_threadsafe_function(g_phys_pad_tsfn, napi_tsfn_abort);
+            g_phys_pad_tsfn = nullptr;
+        }
+        napi_create_threadsafe_function(env, args[0], nullptr, res_name, 0, 1,
+                                        nullptr, nullptr, nullptr, CallJsPhysicalPadCount,
+                                        &g_phys_pad_tsfn);
+    }
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
 static napi_value GetStatusSummary(napi_env env, napi_callback_info info) {
     (void)info;
     std::string s = unity_host::get_status_summary();
@@ -461,6 +607,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     };
     gp_cbs.on_device = unity_host::on_gamepad_device_changed;
     gp_cbs.on_overlay_toggle = OnGamepadOverlayToggle;
+    gp_cbs.on_physical_count = OnPhysicalPadCountChanged;
     ohos_gamepad::init(gp_cbs);
 
     napi_property_descriptor desc[] = {
@@ -469,10 +616,18 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"onPause", nullptr, OnPause, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onResume", nullptr, OnResume, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onKeyEvent", nullptr, OnKeyEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"onTouchEvent", nullptr, OnTouchEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setOverlayOpen", nullptr, SetOverlayOpen, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setWindowFocused", nullptr, SetWindowFocused, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setPointerVisible", nullptr, SetPointerVisible, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setFpsCap", nullptr, SetFpsCap, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setVirtualGamepadEnabled", nullptr, SetVirtualGamepadEnabled, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setVirtualGamepadButton", nullptr, SetVirtualGamepadButton, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setVirtualGamepadStick", nullptr, SetVirtualGamepadStick, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setVirtualGamepadDpad", nullptr, SetVirtualGamepadDpad, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"releaseVirtualGamepadInputs", nullptr, ReleaseVirtualGamepadInputs, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"getPhysicalGamepadCount", nullptr, GetPhysicalGamepadCount, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"registerPhysicalPadCallback", nullptr, RegisterPhysicalPadCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"registerOverlayToggleCallback", nullptr, RegisterOverlayToggleCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"registerQuitCallback", nullptr, RegisterQuitCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getStatusSummary", nullptr, GetStatusSummary, nullptr, nullptr, nullptr, napi_default, nullptr},

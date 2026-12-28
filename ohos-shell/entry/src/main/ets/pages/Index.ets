@@ -41,6 +41,20 @@ import {
   importLocalAssetZips,
   registerVfsPacks,
 } from '../utils/AssetDownloader';
+import {
+  TouchControlsConfig,
+  TouchMoveMode,
+  applyMoveModeVisibility,
+  clampNum,
+  cloneTouchConfig,
+  createDefaultControls,
+  createDefaultTouchConfig,
+  findControlById,
+  isTabletDevice,
+  loadTouchConfig,
+  saveTouchConfig,
+} from '../utils/TouchLayoutManager';
+import { VirtualGamepadOverlay } from '../components/VirtualGamepadOverlay';
 
 const LOG_DOMAIN = 0xD001100;
 const LOG_TAG = 'SilksongUI';
@@ -76,6 +90,7 @@ interface NativeStatusInfo {
   fps: number;
   frames: number;
   pads: number;
+  physicalPads?: number;
   vfsFiles: number;
   vfsOverrides: number;
 }
@@ -84,7 +99,7 @@ interface NativeStatusInfo {
 @Component
 struct Index {
   @State showOverlay: boolean = false;
-  @State activeTab: number = 0; // 0: Display/Perf, 1: Saves, 2: Mods
+  @State activeTab: number = 0; // 0: Display/Perf, 1: Touch, 2: Saves, 3: Mods, 4: Assets
   @State lang: UiLang = 'zh';
   @State statusText: string = '';
   @State vfsOverrides: number = 0;
@@ -94,6 +109,12 @@ struct Index {
   @State skipIntro: boolean = false;
   @State perfOverlay: boolean = false;
   @State isFullscreen: boolean = true;
+
+  // Virtual touch gamepad state
+  @State touchConfig: TouchControlsConfig = createDefaultTouchConfig();
+  @State touchConfigVersion: number = 0;
+  @State touchEditMode: boolean = false;
+  @State physicalPadCount: number = 0;
 
   // Save manager state
   @State saveSlots: Array<SaveSlotInfo> = [];
@@ -141,6 +162,9 @@ struct Index {
 
   aboutToAppear(): void {
     this.loadConfig();
+    this.touchConfig = loadTouchConfig(this.getFilesDir());
+    this.touchConfigVersion++;
+    this.physicalPadCount = ohosBridge.getPhysicalGamepadCount();
     ohosBridge.setFpsCap(this.fpsCap);
     ohosBridge.registerOverlayToggleCallback(() => {
       if (this.assetsReady) {
@@ -149,6 +173,10 @@ struct Index {
     });
     ohosBridge.registerQuitCallback(() => {
       this.exitToRestart();
+    });
+    ohosBridge.registerPhysicalPadCallback((cnt: number) => {
+      this.physicalPadCount = cnt;
+      this.syncVirtualGamepadState();
     });
     const summary = this.refreshAssetsState(false);
     if (summary.ready) {
@@ -159,6 +187,7 @@ struct Index {
       ohosBridge.setPointerVisible(true);
       this.refreshFreeSpace();
     }
+    this.syncVirtualGamepadState();
     const win = this.getMainWindowSync();
     if (win) {
       this.bindWindowListener(win);
@@ -262,6 +291,75 @@ struct Index {
     this.dlBusy = false;
     this.dlPhase = 'done';
     this.assetsReady = true;
+    this.syncVirtualGamepadState();
+  }
+
+  private isTouchLayerVisible(): boolean {
+    if (!this.assetsReady) {
+      return false;
+    }
+    if (this.touchEditMode) {
+      return true;
+    }
+    if (!this.touchConfig.enabled) {
+      return false;
+    }
+    if (this.touchConfig.autoHideOnPhysicalPad && this.physicalPadCount > 0) {
+      return false;
+    }
+    return true;
+  }
+
+  private isVirtualGamepadActive(): boolean {
+    if (!this.assetsReady || !this.touchConfig.enabled) {
+      return false;
+    }
+    if (this.touchConfig.autoHideOnPhysicalPad && this.physicalPadCount > 0) {
+      return false;
+    }
+    return true;
+  }
+
+  private syncVirtualGamepadState(): void {
+    ohosBridge.setVirtualGamepadEnabled(this.isVirtualGamepadActive());
+  }
+
+  private persistTouchConfig(): void {
+    saveTouchConfig(this.getFilesDir(), this.touchConfig);
+    this.touchConfig = cloneTouchConfig(this.touchConfig);
+    this.touchConfigVersion++;
+    this.syncVirtualGamepadState();
+  }
+
+  private isControlVisible(id: string): boolean {
+    const ctrl = findControlById(this.touchConfig, id);
+    return ctrl !== null && ctrl.visible;
+  }
+
+  private setControlVisible(id: string, visible: boolean): void {
+    const ctrl = findControlById(this.touchConfig, id);
+    if (ctrl) {
+      ctrl.visible = visible;
+      this.persistTouchConfig();
+    }
+  }
+
+  private enterTouchLayoutEditor(): void {
+    if (!this.touchConfig.enabled) {
+      this.touchConfig.enabled = true;
+    }
+    this.showOverlay = false;
+    this.stopStatusPolling();
+    this.touchEditMode = true;
+    ohosBridge.releaseVirtualGamepadInputs();
+    ohosBridge.setOverlayOpen(true);
+    this.persistTouchConfig();
+  }
+
+  private exitTouchLayoutEditor(): void {
+    this.touchEditMode = false;
+    this.persistTouchConfig();
+    ohosBridge.setOverlayOpen(this.showOverlay);
   }
 
   private async startOrResumeDownload(): Promise<void> {
@@ -446,13 +544,18 @@ struct Index {
       const raw = ohosBridge.getStatusJson();
       const info = JSON.parse(raw) as NativeStatusInfo;
       this.vfsOverrides = info.vfsOverrides || 0;
+      const physPads = typeof info.physicalPads === 'number' ? info.physicalPads : info.pads;
+      this.physicalPadCount = physPads;
       const stateLabel = this.localizeState(info.state || 'Running');
       const parts: Array<string> = [
         stateLabel,
         `${info.width}×${info.height}`,
         `${info.fps} FPS`,
-        this.t(`手柄 ${info.pads}`, `Pads: ${info.pads}`),
+        this.t(`物理手柄 ${physPads}`, `Pads: ${physPads}`),
       ];
+      if (this.isVirtualGamepadActive()) {
+        parts.push(this.t('触控手柄开', 'Touch Pad ON'));
+      }
       if (this.compiledMods.length > 0) {
         let enabledCnt = 0;
         for (let i = 0; i < this.compiledMods.length; i++) {
@@ -492,12 +595,16 @@ struct Index {
 
   private toggleOverlay(): void {
     this.altPressed = false;
+    if (this.touchEditMode) {
+      this.touchEditMode = false;
+    }
     const win = this.getMainWindowSync();
     if (win) {
       this.syncWindowStatus(win);
     }
     this.showOverlay = !this.showOverlay;
     ohosBridge.setOverlayOpen(this.showOverlay);
+    this.syncVirtualGamepadState();
     if (this.showOverlay) {
       this.refreshSaves();
       this.refreshMods();
@@ -909,9 +1016,13 @@ struct Index {
         void this.toggleFullscreen();
         return true;
       }
-      if (this.showOverlay && event.keyCode === KEYCODE_ESCAPE) {
+      if ((this.showOverlay || this.touchEditMode) && event.keyCode === KEYCODE_ESCAPE) {
         this.consumedKeyUps.add(event.keyCode);
-        this.toggleOverlay();
+        if (this.touchEditMode) {
+          this.exitTouchLayoutEditor();
+        } else {
+          this.toggleOverlay();
+        }
         return true;
       }
     } else if (event.type === KeyType.Up && this.consumedKeyUps.has(event.keyCode)) {
@@ -944,8 +1055,9 @@ struct Index {
   @Builder
   private tabButton(index: number, title: string) {
     Button(title)
-      .fontSize(13)
+      .fontSize(12)
       .height(34)
+      .padding({ left: 6, right: 6 })
       .layoutWeight(1)
       .backgroundColor(this.activeTab === index ? '#D99B4E' : '#1E2430')
       .fontColor(this.activeTab === index ? '#11141B' : '#C8D0DF')
@@ -953,12 +1065,274 @@ struct Index {
       .borderRadius(7)
       .onClick(() => {
         this.activeTab = index;
-        if (index === 1) {
+        if (index === 2) {
           this.refreshSaves();
-        } else if (index === 2) {
+        } else if (index === 3) {
           this.refreshMods();
         }
       })
+  }
+
+  @Builder
+  private touchControlsTab() {
+    Column({ space: 12 }) {
+      // Master toggle
+      Row() {
+        Column({ space: 2 }) {
+          Text(this.t('开启虚拟触控手柄', 'Enable Virtual Touch Gamepad'))
+            .fontSize(14)
+            .fontColor('#E2E6EE')
+          Text(
+            this.touchConfig.enabled && this.touchConfig.autoHideOnPhysicalPad && this.physicalPadCount > 0
+              ? this.t('已检测到物理手柄，当前自动隐藏触控层', 'Physical gamepad detected; touch overlay auto-hidden')
+              : this.t('在画面上叠加模拟手柄触控层（关闭后恢复三指呼出面板）', 'Overlay virtual gamepad controls (3-finger tap restores when off)')
+          )
+            .fontSize(11)
+            .fontColor(
+              this.touchConfig.enabled && this.touchConfig.autoHideOnPhysicalPad && this.physicalPadCount > 0
+                ? '#E8C382'
+                : '#8A94A8'
+            )
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Toggle({ type: ToggleType.Switch, isOn: this.touchConfig.enabled })
+          .selectedColor('#D99B4E')
+          .onChange((isOn: boolean) => {
+            this.touchConfig.enabled = isOn;
+            this.persistTouchConfig();
+          })
+      }
+      .width('100%')
+
+      // Auto-hide when physical controller connected
+      Row() {
+        Column({ space: 2 }) {
+          Text(this.t('接入物理手柄时自动隐藏', 'Auto-Hide on Physical Gamepad'))
+            .fontSize(14)
+            .fontColor('#E2E6EE')
+          Text(this.t(`当前已连接物理手柄：${this.physicalPadCount}`, `Connected physical gamepads: ${this.physicalPadCount}`))
+            .fontSize(11)
+            .fontColor('#8A94A8')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Toggle({ type: ToggleType.Switch, isOn: this.touchConfig.autoHideOnPhysicalPad })
+          .selectedColor('#D99B4E')
+          .onChange((isOn: boolean) => {
+            this.touchConfig.autoHideOnPhysicalPad = isOn;
+            this.persistTouchConfig();
+          })
+      }
+      .width('100%')
+
+      // Left movement mode
+      Column({ space: 6 }) {
+        Text(this.t('左侧移动控制模式', 'Left Movement Mode'))
+          .fontSize(13)
+          .fontColor('#E2E6EE')
+          .width('100%')
+
+        Row({ space: 8 }) {
+          this.optionChip(
+            this.t('固定摇杆', 'Fixed Stick'),
+            this.touchConfig.moveMode === 'fixed_stick',
+            () => {
+              applyMoveModeVisibility(this.touchConfig, 'fixed_stick');
+              this.persistTouchConfig();
+            }
+          )
+          this.optionChip(
+            this.t('浮动摇杆', 'Floating Stick'),
+            this.touchConfig.moveMode === 'floating_stick',
+            () => {
+              applyMoveModeVisibility(this.touchConfig, 'floating_stick');
+              this.persistTouchConfig();
+            }
+          )
+          this.optionChip(
+            this.t('十字方向键', 'D-Pad'),
+            this.touchConfig.moveMode === 'dpad',
+            () => {
+              applyMoveModeVisibility(this.touchConfig, 'dpad');
+              this.persistTouchConfig();
+            }
+          )
+        }
+        .width('100%')
+      }
+      .width('100%')
+
+      // Optional controls quick toggles
+      Column({ space: 6 }) {
+        Text(this.t('附加按键快速开关（也可在布局编辑器逐键调整）', 'Optional Controls (or customize per-button in Editor)'))
+          .fontSize(12)
+          .fontColor('#9CA6B8')
+          .width('100%')
+
+        Row({ space: 8 }) {
+          this.optionChip(
+            this.t('十字键 D-Pad', 'D-Pad'),
+            this.isControlVisible('dpad'),
+            () => {
+              this.setControlVisible('dpad', !this.isControlVisible('dpad'));
+            }
+          )
+          this.optionChip(
+            this.t('右摇杆 R', 'Right Stick'),
+            this.isControlVisible('right_stick'),
+            () => {
+              this.setControlVisible('right_stick', !this.isControlVisible('right_stick'));
+            }
+          )
+          this.optionChip(
+            'L3',
+            this.isControlVisible('btn_l3'),
+            () => {
+              this.setControlVisible('btn_l3', !this.isControlVisible('btn_l3'));
+            }
+          )
+          this.optionChip(
+            'R3',
+            this.isControlVisible('btn_r3'),
+            () => {
+              this.setControlVisible('btn_r3', !this.isControlVisible('btn_r3'));
+            }
+          )
+        }
+        .width('100%')
+      }
+      .width('100%')
+
+      Divider().color('#272E3C')
+
+      // Global Opacity
+      Row({ space: 8 }) {
+        Text(this.t('整体透明度', 'Opacity')).fontSize(13).fontColor('#E2E6EE').width(96)
+        Slider({
+          value: Math.round(this.touchConfig.globalOpacity * 100),
+          min: 25,
+          max: 100,
+          step: 5,
+        })
+          .layoutWeight(1)
+          .selectedColor('#D99B4E')
+          .trackColor('#353F52')
+          .onChange((val: number) => {
+            this.touchConfig.globalOpacity = clampNum(val / 100, 0.25, 1.0);
+            this.persistTouchConfig();
+          })
+        Text(`${Math.round(this.touchConfig.globalOpacity * 100)}%`)
+          .fontSize(12)
+          .fontColor('#E8C382')
+          .width(42)
+          .textAlign(TextAlign.End)
+      }
+      .width('100%')
+
+      // Global Scale
+      Row({ space: 8 }) {
+        Text(this.t('整体大小', 'Scale')).fontSize(13).fontColor('#E2E6EE').width(96)
+        Slider({
+          value: Math.round(this.touchConfig.globalScale * 100),
+          min: 70,
+          max: 140,
+          step: 5,
+        })
+          .layoutWeight(1)
+          .selectedColor('#D99B4E')
+          .trackColor('#353F52')
+          .onChange((val: number) => {
+            this.touchConfig.globalScale = clampNum(val / 100, 0.7, 1.4);
+            this.persistTouchConfig();
+          })
+        Text(`${Math.round(this.touchConfig.globalScale * 100)}%`)
+          .fontSize(12)
+          .fontColor('#E8C382')
+          .width(42)
+          .textAlign(TextAlign.End)
+      }
+      .width('100%')
+
+      // Stick Deadzone
+      Row({ space: 8 }) {
+        Text(this.t('摇杆死区', 'Deadzone')).fontSize(13).fontColor('#E2E6EE').width(96)
+        Slider({
+          value: Math.round(this.touchConfig.stickDeadzone * 100),
+          min: 5,
+          max: 35,
+          step: 1,
+        })
+          .layoutWeight(1)
+          .selectedColor('#D99B4E')
+          .trackColor('#353F52')
+          .onChange((val: number) => {
+            this.touchConfig.stickDeadzone = clampNum(val / 100, 0.05, 0.35);
+            this.persistTouchConfig();
+          })
+        Text(`${Math.round(this.touchConfig.stickDeadzone * 100)}%`)
+          .fontSize(12)
+          .fontColor('#E8C382')
+          .width(42)
+          .textAlign(TextAlign.End)
+      }
+      .width('100%')
+
+      // Haptic feedback
+      Row() {
+        Column({ space: 2 }) {
+          Text(this.t('按键轻震动反馈', 'Haptic Vibration Feedback'))
+            .fontSize(14)
+            .fontColor('#E2E6EE')
+          Text(this.t('按下虚拟按键或拨动十字键时触发短促轻触震动', 'Short crisp vibration on virtual button press'))
+            .fontSize(11)
+            .fontColor('#8A94A8')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Toggle({ type: ToggleType.Switch, isOn: this.touchConfig.hapticEnabled })
+          .selectedColor('#D99B4E')
+          .onChange((isOn: boolean) => {
+            this.touchConfig.hapticEnabled = isOn;
+            this.persistTouchConfig();
+          })
+      }
+      .width('100%')
+
+      Divider().color('#272E3C')
+
+      // Layout editor & reset actions
+      Row({ space: 10 }) {
+        Button(this.t('编辑按键布局（拖拽 / 逐键调节）', 'Edit Layout (Drag & Customize)'))
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .height(38)
+          .layoutWeight(1)
+          .backgroundColor('#D99B4E')
+          .fontColor('#11141B')
+          .borderRadius(7)
+          .onClick(() => {
+            this.enterTouchLayoutEditor();
+          })
+
+        Button(this.t('恢复默认布局', 'Reset Layout'))
+          .fontSize(13)
+          .height(38)
+          .backgroundColor('#283449')
+          .fontColor('#E2E6EE')
+          .borderRadius(7)
+          .onClick(() => {
+            this.touchConfig.controls = createDefaultControls(isTabletDevice());
+            applyMoveModeVisibility(this.touchConfig, this.touchConfig.moveMode);
+            this.persistTouchConfig();
+          })
+      }
+      .width('100%')
+    }
+    .width('100%')
   }
 
   @Builder
@@ -2063,9 +2437,30 @@ struct Index {
           .parallelGesture(
             TapGesture({ count: 1, fingers: 3 })
               .onAction(() => {
-                this.toggleOverlay();
+                if (!this.isTouchLayerVisible()) {
+                  this.toggleOverlay();
+                }
               })
           )
+
+        // On-screen virtual touch gamepad overlay & WYSIWYG layout editor
+        if (this.isTouchLayerVisible() && !this.showOverlay) {
+          VirtualGamepadOverlay({
+            config: $touchConfig,
+            configVersion: this.touchConfigVersion,
+            editMode: this.touchEditMode,
+            lang: this.lang,
+            onOpenOverlay: () => {
+              this.toggleOverlay();
+            },
+            onSaveConfig: () => {
+              this.persistTouchConfig();
+            },
+            onExitEditMode: () => {
+              this.exitTouchLayoutEditor();
+            },
+          })
+        }
 
         // Floating F10 / (LB+RB+Start) Configuration, Save, Mod & Asset Overlay
         if (this.showOverlay) {
@@ -2111,11 +2506,12 @@ struct Index {
                 .width('100%')
 
                 // Tab Bar
-                Row({ space: 8 }) {
-                  this.tabButton(0, this.t('显示与性能', 'Display & Perf'))
-                  this.tabButton(1, this.t('存档管理', 'Saves'))
-                  this.tabButton(2, this.t('模组管理', 'Mods'))
-                  this.tabButton(3, this.t('资源管理', 'Assets'))
+                Row({ space: 6 }) {
+                  this.tabButton(0, this.t('显示与性能', 'Display'))
+                  this.tabButton(1, this.t('触控手柄', 'Touch'))
+                  this.tabButton(2, this.t('存档管理', 'Saves'))
+                  this.tabButton(3, this.t('模组管理', 'Mods'))
+                  this.tabButton(4, this.t('资源管理', 'Assets'))
                 }
                 .width('100%')
 
@@ -2125,8 +2521,10 @@ struct Index {
                 if (this.activeTab === 0) {
                   this.displayPerfTab()
                 } else if (this.activeTab === 1) {
-                  this.savesTab()
+                  this.touchControlsTab()
                 } else if (this.activeTab === 2) {
+                  this.savesTab()
+                } else if (this.activeTab === 3) {
                   this.modsTab()
                 } else {
                   this.assetsTab()

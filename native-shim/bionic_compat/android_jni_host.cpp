@@ -3619,11 +3619,12 @@ std::string get_status_json() {
     char buf[512];
     snprintf(buf, sizeof(buf),
              "{\"state\":\"%s\",\"width\":%d,\"height\":%d,\"fps\":%.0f,\"frames\":%llu,"
-             "\"pads\":%d,\"vfsFiles\":%zu,\"vfsOverrides\":%zu}",
+             "\"pads\":%d,\"physicalPads\":%d,\"vfsFiles\":%zu,\"vfsOverrides\":%zu}",
              escaped.c_str(), g_win_w.load(), g_win_h.load(),
              g_measured_fps.load(),
              (unsigned long long)g_frame_count.load(),
              ohos_gamepad::connected_count(),
+             ohos_gamepad::physical_connected_count(),
              g_vfs_file_count.load(),
              g_vfs_override_count.load());
     return buf;

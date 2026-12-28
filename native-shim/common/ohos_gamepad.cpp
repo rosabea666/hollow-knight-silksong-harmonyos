@@ -66,10 +66,13 @@ constexpr int32_t OH_BTN_MODE = 2313;   // Mode
 constexpr int32_t OH_BTN_THUMBL = 2314;
 constexpr int32_t OH_BTN_THUMBR = 2315;
 
+constexpr const char* kVirtualGamepadOhosId = "__virtual_touch_gamepad__";
+
 struct DeviceState {
     GamepadDeviceDesc desc;
     GamepadAxisSnapshot axes;
     std::unordered_set<int32_t> pressed_keys;
+    bool is_virtual = false;
     bool dpad_up = false;
     bool dpad_down = false;
     bool dpad_left = false;
@@ -86,6 +89,14 @@ bool g_monitors_registered = false;
 std::vector<DeviceState> g_devices;
 std::chrono::steady_clock::time_point g_last_combo_time{};
 uint32_t g_axis_sample_logged_mask = 0;
+
+int32_t count_physical_locked() {
+    int32_t n = 0;
+    for (const auto& d : g_devices) {
+        if (d.desc.connected && !d.is_virtual) ++n;
+    }
+    return n;
+}
 
 int32_t map_oh_button_to_android(int32_t oh_code) {
     switch (oh_code) {
@@ -196,21 +207,25 @@ void register_device_info(const GameDevice_DeviceInfo* info, bool online) {
 
     HostCallbacks cbs;
     int32_t notify_id = 0;
+    int32_t phys_count = 0;
+    bool phys_changed = false;
     std::vector<std::pair<int32_t, int32_t>> release_keys;
     std::vector<std::pair<int32_t, GamepadAxisSnapshot>> zero_axes;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         cbs = g_cbs;
+        int32_t prev_phys = count_physical_locked();
         if (online) {
             DeviceState* ds = find_or_create_device_locked(id_str, name_str.c_str(), product, &notify_id);
             if (ds) {
+                ds->is_virtual = false;
                 if (!name_str.empty()) ds->desc.name = name_str;
                 if (product != 0) ds->desc.product_id = product;
                 ds->desc.descriptor = addr_str.empty() ? ("ohos-gamepad-" + id_str) : addr_str;
             }
         } else {
             for (auto& d : g_devices) {
-                if (d.desc.ohos_id == id_str && d.desc.connected) {
+                if (!d.is_virtual && d.desc.ohos_id == id_str && d.desc.connected) {
                     emit_release_device_locked(d, cbs, release_keys, zero_axes);
                     d.desc.connected = false;
                     notify_id = d.desc.android_id;
@@ -218,6 +233,8 @@ void register_device_info(const GameDevice_DeviceInfo* info, bool online) {
                 }
             }
         }
+        phys_count = count_physical_locked();
+        phys_changed = (phys_count != prev_phys);
     }
 
     for (const auto& kv : release_keys) {
@@ -228,6 +245,9 @@ void register_device_info(const GameDevice_DeviceInfo* info, bool online) {
     }
     if (notify_id != 0 && cbs.on_device) {
         cbs.on_device(notify_id, online);
+    }
+    if (phys_changed && cbs.on_physical_count) {
+        cbs.on_physical_count(phys_count);
     }
 }
 
@@ -597,6 +617,247 @@ int32_t connected_count() {
         if (d.desc.connected) ++n;
     }
     return n;
+}
+
+int32_t physical_connected_count() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return count_physical_locked();
+}
+
+void set_virtual_gamepad_enabled(bool enabled) {
+    HostCallbacks cbs;
+    int32_t notify_id = 0;
+    std::vector<std::pair<int32_t, int32_t>> release_keys;
+    std::vector<std::pair<int32_t, GamepadAxisSnapshot>> zero_axes;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        cbs = g_cbs;
+        DeviceState* vdev = nullptr;
+        for (auto& d : g_devices) {
+            if (d.is_virtual) {
+                vdev = &d;
+                break;
+            }
+        }
+        if (enabled) {
+            if (!vdev) {
+                int32_t newly_added = 0;
+                vdev = find_or_create_device_locked(
+                    kVirtualGamepadOhosId, "HarmonyOS Virtual Gamepad", 0, &newly_added);
+                if (vdev) {
+                    vdev->is_virtual = true;
+                    vdev->desc.descriptor = "ohos-virtual-gamepad";
+                    notify_id = newly_added;
+                }
+            } else if (!vdev->desc.connected) {
+                vdev->desc.connected = true;
+                notify_id = vdev->desc.android_id;
+            }
+        } else if (vdev && vdev->desc.connected) {
+            emit_release_device_locked(*vdev, cbs, release_keys, zero_axes);
+            vdev->desc.connected = false;
+            notify_id = vdev->desc.android_id;
+        }
+    }
+
+    for (const auto& kv : release_keys) {
+        if (cbs.on_key) cbs.on_key(kv.first, AKEY_ACTION_UP, kv.second);
+    }
+    for (const auto& ax : zero_axes) {
+        if (cbs.on_axis) cbs.on_axis(ax.first, ax.second);
+    }
+    if (notify_id != 0 && cbs.on_device) {
+        GPLOGI("Virtual touch gamepad %{public}s (android_id=%{public}d)",
+               enabled ? "enabled" : "disabled", notify_id);
+        cbs.on_device(notify_id, enabled);
+    }
+}
+
+bool is_virtual_gamepad_enabled() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const auto& d : g_devices) {
+        if (d.is_virtual) return d.desc.connected;
+    }
+    return false;
+}
+
+void virtual_gamepad_button(int32_t android_keycode, bool down) {
+    if (android_keycode <= 0) return;
+    HostCallbacks cbs;
+    int32_t dev_id = 0;
+    bool emit_key = false;
+    bool emit_axis = false;
+    GamepadAxisSnapshot snap;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        cbs = g_cbs;
+        DeviceState* vdev = nullptr;
+        for (auto& d : g_devices) {
+            if (d.is_virtual && d.desc.connected) {
+                vdev = &d;
+                break;
+            }
+        }
+        if (!vdev) return;
+        dev_id = vdev->desc.android_id;
+
+        if (down) {
+            if (vdev->pressed_keys.count(android_keycode) != 0) return;
+            vdev->pressed_keys.insert(android_keycode);
+        } else {
+            if (vdev->pressed_keys.count(android_keycode) == 0) return;
+            vdev->pressed_keys.erase(android_keycode);
+        }
+        emit_key = true;
+
+        if (android_keycode == AKEYCODE_DPAD_UP || android_keycode == AKEYCODE_DPAD_DOWN ||
+            android_keycode == AKEYCODE_DPAD_LEFT || android_keycode == AKEYCODE_DPAD_RIGHT) {
+            if (android_keycode == AKEYCODE_DPAD_UP)    vdev->dpad_up = down;
+            if (android_keycode == AKEYCODE_DPAD_DOWN)  vdev->dpad_down = down;
+            if (android_keycode == AKEYCODE_DPAD_LEFT)  vdev->dpad_left = down;
+            if (android_keycode == AKEYCODE_DPAD_RIGHT) vdev->dpad_right = down;
+            vdev->axes.hat_x = (vdev->dpad_right ? 1.0f : 0.0f) - (vdev->dpad_left ? 1.0f : 0.0f);
+            vdev->axes.hat_y = (vdev->dpad_down ? 1.0f : 0.0f) - (vdev->dpad_up ? 1.0f : 0.0f);
+            emit_axis = true;
+        } else if (android_keycode == AKEYCODE_BUTTON_L2) {
+            vdev->axes.brake = down ? 1.0f : 0.0f;
+            emit_axis = true;
+        } else if (android_keycode == AKEYCODE_BUTTON_R2) {
+            vdev->axes.gas = down ? 1.0f : 0.0f;
+            emit_axis = true;
+        }
+        snap = vdev->axes;
+    }
+
+    if (emit_axis && cbs.on_axis) {
+        cbs.on_axis(dev_id, snap);
+    }
+    if (emit_key && cbs.on_key) {
+        cbs.on_key(dev_id, down ? AKEY_ACTION_DOWN : AKEY_ACTION_UP, android_keycode);
+    }
+}
+
+void virtual_gamepad_stick(int32_t stick_id, float x, float y) {
+    float cx = std::clamp(x, -1.0f, 1.0f);
+    float cy = std::clamp(y, -1.0f, 1.0f);
+    HostCallbacks cbs;
+    int32_t dev_id = 0;
+    GamepadAxisSnapshot snap;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        cbs = g_cbs;
+        DeviceState* vdev = nullptr;
+        for (auto& d : g_devices) {
+            if (d.is_virtual && d.desc.connected) {
+                vdev = &d;
+                break;
+            }
+        }
+        if (!vdev) return;
+        dev_id = vdev->desc.android_id;
+        if (stick_id == 0) {
+            if (vdev->axes.x != cx || vdev->axes.y != cy) {
+                vdev->axes.x = cx;
+                vdev->axes.y = cy;
+                changed = true;
+            }
+        } else if (stick_id == 1) {
+            if (vdev->axes.z != cx || vdev->axes.rz != cy) {
+                vdev->axes.z = cx;
+                vdev->axes.rz = cy;
+                changed = true;
+            }
+        }
+        snap = vdev->axes;
+    }
+    if (changed && cbs.on_axis) {
+        cbs.on_axis(dev_id, snap);
+    }
+}
+
+void virtual_gamepad_dpad(float hat_x, float hat_y) {
+    float hx = std::clamp(hat_x, -1.0f, 1.0f);
+    float hy = std::clamp(hat_y, -1.0f, 1.0f);
+    bool new_left = (hx < -0.5f);
+    bool new_right = (hx > 0.5f);
+    bool new_up = (hy < -0.5f);
+    bool new_down = (hy > 0.5f);
+
+    HostCallbacks cbs;
+    int32_t dev_id = 0;
+    GamepadAxisSnapshot snap;
+    bool axis_changed = false;
+    std::vector<std::pair<int32_t, bool>> key_transitions;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        cbs = g_cbs;
+        DeviceState* vdev = nullptr;
+        for (auto& d : g_devices) {
+            if (d.is_virtual && d.desc.connected) {
+                vdev = &d;
+                break;
+            }
+        }
+        if (!vdev) return;
+        dev_id = vdev->desc.android_id;
+
+        auto sync_dir = [&](int32_t kc, bool& cur, bool next) {
+            if (cur == next) return;
+            cur = next;
+            if (next) {
+                if (vdev->pressed_keys.insert(kc).second) {
+                    key_transitions.emplace_back(kc, true);
+                }
+            } else {
+                if (vdev->pressed_keys.erase(kc) > 0) {
+                    key_transitions.emplace_back(kc, false);
+                }
+            }
+        };
+        sync_dir(AKEYCODE_DPAD_LEFT, vdev->dpad_left, new_left);
+        sync_dir(AKEYCODE_DPAD_RIGHT, vdev->dpad_right, new_right);
+        sync_dir(AKEYCODE_DPAD_UP, vdev->dpad_up, new_up);
+        sync_dir(AKEYCODE_DPAD_DOWN, vdev->dpad_down, new_down);
+
+        if (vdev->axes.hat_x != hx || vdev->axes.hat_y != hy) {
+            vdev->axes.hat_x = hx;
+            vdev->axes.hat_y = hy;
+            axis_changed = true;
+        }
+        snap = vdev->axes;
+    }
+
+    if (axis_changed && cbs.on_axis) {
+        cbs.on_axis(dev_id, snap);
+    }
+    if (cbs.on_key) {
+        for (const auto& kt : key_transitions) {
+            cbs.on_key(dev_id, kt.second ? AKEY_ACTION_DOWN : AKEY_ACTION_UP, kt.first);
+        }
+    }
+}
+
+void release_virtual_gamepad_inputs() {
+    HostCallbacks cbs;
+    std::vector<std::pair<int32_t, int32_t>> keys_to_release;
+    std::vector<std::pair<int32_t, GamepadAxisSnapshot>> axes_to_zero;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        cbs = g_cbs;
+        for (auto& d : g_devices) {
+            if (d.is_virtual) {
+                emit_release_device_locked(d, cbs, keys_to_release, axes_to_zero);
+                break;
+            }
+        }
+    }
+    for (const auto& kv : keys_to_release) {
+        if (cbs.on_key) cbs.on_key(kv.first, AKEY_ACTION_UP, kv.second);
+    }
+    for (const auto& ax : axes_to_zero) {
+        if (cbs.on_axis) cbs.on_axis(ax.first, ax.second);
+    }
 }
 
 } // namespace ohos_gamepad

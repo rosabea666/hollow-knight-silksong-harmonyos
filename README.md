@@ -15,20 +15,23 @@
 
 ## 📦 预构建单启动器测试包下载（免编译 · 单 HAP < 2 GB）
 
-**全新 v2.0 轻量启动器架构（2026-12-26）**：不再需要下载/安装 7 个 `.hap/.hsp`！现在只需安装 **1 个未签名启动器 `entry-default-unsigned.hap`（258.22 MiB）**（可通过 HAP Store 等侧载签名工具直接签名安装），首次打开游戏后启动器会自动从 **AtomGit（国内高速）/ GitHub（国际备源）** 分片断点续传、校验 SHA-256 并解压至应用沙箱（实机总占用由旧版 ~7 GB 直降至 **~3.5 GB**），后续启动**纯离线秒进游戏**。
+**全新 `v2.0.1` 轻量更新（2026-12-28）**：新增**内置虚拟触控手柄 + 全屏所见即所得布局编辑器**（手机/平板开箱即玩，支持控制面板随时开关与逐键拖拽调位置/大小/透明度/显隐，接入物理手柄自动隐藏）。**已安装 `v2.0.0` 的用户只需下载最新 `entry-default-unsigned.hap`（258.31 MiB）同签名覆盖安装，已解压的 ~3.5 GB 游戏资源、存档与 Mod 100% 保留，零重复下载！**
+
+新用户同样只需安装 **1 个未签名启动器 `entry-default-unsigned.hap`（258.31 MiB）**（通过 HAP Store 等侧载签名工具直接签名安装），首次打开后启动器会自动从 **AtomGit（国内高速）/ GitHub（国际备源）** 分片断点续传、校验 SHA-256 并解压至应用沙箱（实机总占用仅 **~3.5 GB**），后续启动**纯离线秒进游戏**。
 
 > ⚠️ **使用前提与免责声明**：测试包**未签名**且远端分片**包含游戏资源**，仅供**已购买正版**的个人学习与真机测试使用；请于下载后 **24 小时内删除**，禁止商用和二次分发。喜欢请支持 [Team Cherry](https://teamcherry.com.au/) 正版。
 
 ### 1. 下载地址（GitHub / AtomGit 双站点，任选其一）
 
-- **发行版页面**（内含完整 `SHA256SUMS.txt`）：GitHub [`v2.0.0-harmonyos.20261226`](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v2.0.0-harmonyos.20261226) ｜ AtomGit [`v2.0.0-harmonyos.20261226`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v2.0.0-harmonyos.20261226)
+- **最新轻量发行版（`v2.0.1` · 仅更新主程序）**：GitHub [`v2.0.1-harmonyos.20261228`](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v2.0.1-harmonyos.20261228) ｜ AtomGit [`v2.0.1-harmonyos.20261228`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v2.0.1-harmonyos.20261228)
+- **基础资源发行版（`v2.0.0` · 启动器自动拉取）**：GitHub [`v2.0.0-harmonyos.20261226`](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v2.0.0-harmonyos.20261226) ｜ AtomGit [`v2.0.0-harmonyos.20261226`](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/tag/v2.0.0-harmonyos.20261226)
 - **代码仓库**：GitHub <https://github.com/rosabea666/hollow-knight-silksong-harmonyos> ｜ AtomGit <https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos>
 
 | 附件 | 大小 | 说明 | GitHub | AtomGit |
 | :--- | ---: | :--- | :---: | :---: |
-| `entry-default-unsigned.hap` | 258.22 MiB | **单体轻量启动器**（主程序 + 原生兼容层 + 内置资源清单；只需安装这 1 个包！） | [下载](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/entry-default-unsigned.hap) | [下载](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/entry-default-unsigned.hap) |
-| `assets_pack_1.zip` ～ `assets_pack_7.zip` | 427.47 MiB × 7 | 游戏资源分片（**启动器自动下载，无需手动下**；亦支持提前下载后在启动器内「本地导入」） | [1](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_1.zip) · [2](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_2.zip) · [3](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_3.zip) · [4](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_4.zip) · [5](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_5.zip) · [6](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_6.zip) · [7](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_7.zip) | [1](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_1.zip) · [2](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_2.zip) · [3](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_3.zip) · [4](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_4.zip) · [5](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_5.zip) · [6](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_6.zip) · [7](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_7.zip) |
-| `assets-manifest.json` / `SHA256SUMS.txt` | 0.17 MiB | 资源分片清单与校验表 | [manifest](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets-manifest.json) · [SHA256](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/SHA256SUMS.txt) | [manifest](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets-manifest.json) · [SHA256](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/SHA256SUMS.txt) |
+| `entry-default-unsigned.hap` (`v2.0.1`) | 258.31 MiB | **单体轻量启动器（含虚拟触控手柄；只需安装/覆盖这 1 个包！）** | [下载](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.1-harmonyos.20261228/entry-default-unsigned.hap) | [下载](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.1-harmonyos.20261228/entry-default-unsigned.hap) |
+| `assets_pack_1.zip` ～ `assets_pack_7.zip` | 427.47 MiB × 7 | 游戏资源分片（**`v2.0.1` 零变动，启动器自动下载，老用户覆盖升级无需重下**；亦支持本地导入） | [1](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_1.zip) · [2](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_2.zip) · [3](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_3.zip) · [4](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_4.zip) · [5](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_5.zip) · [6](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_6.zip) · [7](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_7.zip) | [1](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_1.zip) · [2](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_2.zip) · [3](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_3.zip) · [4](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_4.zip) · [5](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_5.zip) · [6](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_6.zip) · [7](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets_pack_7.zip) |
+| `assets-manifest.json` / `SHA256SUMS.txt` | 0.17 MiB | 资源分片清单与最新 `v2.0.1` 校验表 | [manifest](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets-manifest.json) · [SHA256](https://github.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.1-harmonyos.20261228/SHA256SUMS.txt) | [manifest](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.0-harmonyos.20261226/assets-manifest.json) · [SHA256](https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos/releases/download/v2.0.1-harmonyos.20261228/SHA256SUMS.txt) |
 
 ### 2. 两步上手（无需写代码）
 
@@ -48,7 +51,8 @@
 
 ### 4. 装好之后
 
-- **呼出游戏内控制面板**：键鼠按 **`F10`** ／ 手柄按 **`LB + RB + Start`** ／ 手机平板 **三指同时轻点屏幕**（可调渲染缩放、60/120 Hz 帧率上限、全屏/窗口、实时 FPS、导入导出 PC 存档、开关 Mod）。
+- **呼出游戏内控制面板**：键鼠按 **`F10`** ／ 手柄按 **`LB + RB + Start`** ／ 手机平板点击顶部迷你 **`⚙`** 按钮（关闭虚拟触控层后自动恢复**三指轻点屏幕**呼出）。面板支持渲染缩放、60/120 Hz 帧率上限、虚拟触控手柄与布局编辑、全屏/窗口、实时 FPS、导入导出 PC 存档、开关 Mod。
+- **虚拟触控手柄（`v2.0.1` 新增）**：手机/平板端默认开启、PC/2in1 默认关闭，接入物理手柄自动隐藏；可在控制面板「触控手柄」Tab 自由切换固定摇杆 / 浮动摇杆 / 十字方向键，并进入全屏所见即所得布局编辑器拖拽调整每个按键的位置、大小、透明度与显隐。
 - **2in1 / PC 全屏切换**：**`F11`** 或 **`Alt + Enter`**（手机与平板已强制锁定横屏）。
 - **画质建议**：平板 / 2in1 默认推荐 **`75%` 渲染缩放**；手机发热或帧率偏低时可在面板里切到 `50%` 或把帧率上限设为 `60 Hz`。
 
@@ -67,8 +71,9 @@
 - **全形态兼容 HarmonyOS 7（`phone` / `tablet` / `2in1`）**：
   - 手机与平板端强制锁定横屏（`auto_rotation_landscape`），防止竖屏初始化导致比例错乱；
   - 2in1 / PC 支持自由窗口拖拽缩放、`F11` / `Alt+Enter` 一键全屏、宽屏/3:2 满屏无黑边与 `120Hz` HGM 高刷；
-  - 零引擎启动页、零水印，无多余触控虚拟摇杆层，专注物理手柄 + 外接键鼠 + 三指轻点呼出控制面板。
+  - 零引擎启动页、零水印，内置**可开关/可自定义布局的虚拟触控手柄**（手机/平板默认开启、PC/2in1 默认关闭、连接物理手柄自动隐藏），同时完整支持物理手柄与外接键鼠。
 - **完整影音与交互体验**：
+  - **虚拟触控手柄（ArkUI + C++ 虚拟手柄设备注入）**：完全复用底层手柄管线与 `TapLatch`/`TriggerClick` 补丁，游戏内自动显示手柄键位图标；支持纯手柄键位（`A/B/X/Y/LB/RB/LT/RT/SEL/STR` 及可选 `D-Pad/右摇杆/L3/R3`）、固定摇杆 / 浮动摇杆 / 8 向十字方向键切换、全屏多指按指锁定防滑脱、空白区透传、线性马达轻震动反馈，以及全屏所见即所得布局编辑器（逐键拖拽定位、调大小/透明度/显隐，持久化至 `touch-layout.json`）；
   - 原生接入 HarmonyOS `GameControllerKit` 物理手柄（热插拔、双摇杆、扳机、`LB+RB+Start` 呼出菜单；*注：HarmonyOS 7 当前公开 SDK 尚未开放手柄震动 API*）；
   - 外接键鼠原生支持、屏蔽中文输入法弹窗、`Alt+Tab` 不卡键、游戏内自动隐藏鼠标指针；
   - `OHAudio` 音频桥接 + `AVCodecKit` 全流程过场动画解码（开场动画、钟兽旅行及剧情播片全部正常播放）；
@@ -76,8 +81,9 @@
 - **UnityFS LZ4 无损体积压缩（节省 ~13 GB）**：
   - 默认开启 Unity 原生分块 `LZ4` 压缩（**零画质损失**），全部 7 个安装包总计仅 **`~3.18 GiB`**（压缩前 `9.33 GiB`），鸿蒙实机总占用由 `~19.9 GB` 直降至 **`~7 GB`**；
   - 可选 `--astc-block 5x5 / 6x6` 档位面向小容量手机进一步瘦身。
-- **游戏内控制面板（`F10` / `LB+RB+Start` / 三指轻点屏幕）**：
+- **游戏内控制面板（`F10` / `LB+RB+Start` / 顶部 `⚙` 按钮或三指轻点）**：
   - **显示与性能**：实时切换 `50% / 75% / 100%` 渲染缩放、`60 / 120 Hz` 帧率上限、窗口/全屏、宽屏自适应、实时 FPS 浮窗；
+  - **触控手柄与布局编辑**：总开关、物理手柄自动隐藏、固定/浮动摇杆与 8 向十字键切换、附加按键开关、全局透明度/大小/死区、线性马达轻震动开关，以及一键进入全屏所见即所得逐键布局编辑器；
   - **槽位级存档管理**：与 **PC Steam / GOG 存档 100% 二进制互通**；支持直接覆盖已有槽位（覆盖前自动生成回滚快照并实时刷新游戏存档列表）、单槽位清空/导入/导出 `.dat`、全量 `.zip` 备份与一键直接退出；
   - **双轨 + N 网 BepInEx Mod 管理**：直接将 Nexus Mods 的 BepInEx 5 `.dll` 放入 `mods/bepinex/` 静态织入 `entry.hap`（支持 `Prefix`/`Postfix`/`ref __instance`/`AccessTools`/`ConfigFile`/`ConfigurationManager`），并在面板内实时展示所有已编入 Mod 及**免重编实时开关**；同时支持真机 VFS 热加载资产类 Mod。
 
