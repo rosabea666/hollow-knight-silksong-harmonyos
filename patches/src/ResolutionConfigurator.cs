@@ -45,28 +45,72 @@ public static class ResolutionConfigurator
         return max > 120 ? max : 120;
     }
 
+    [System.Runtime.InteropServices.DllImport("ohand")]
+    static extern int ohand_get_display_refresh_rate();
+
+    public static int EffectiveTargetFrameRate(int logicalCap, int vsync)
+    {
+        // CRITICAL: On Android libunity.so, Application.targetFrameRate = -1 defaults to
+        // 30 FPS (and QualitySettings.vSyncCount is ignored on mobile)! Never pass -1.
+        // Always set Unity's targetFrameRate to the device's native max refresh rate
+        // (e.g. 120Hz) so VSync ON / Uncapped run at full panel refresh rate, while
+        // numeric caps (30/60/90Hz) are paced accurately by native HGM + unity_main_loop.
+        int maxHz = 120;
+        try
+        {
+            int reported = ohand_get_display_refresh_rate();
+            if (reported >= 30 && reported <= 240) maxHz = reported;
+        }
+        catch (System.Exception)
+        {
+        }
+        if (vsync != 0 || logicalCap <= 0)
+        {
+            return maxHz;
+        }
+        return Mathf.Clamp(maxHz, 60, 240);
+    }
+
     static void ApplyFrameRate()
     {
         try
         {
             int cap = SilksongPatches.Settings.GetInt("fps", 0);
-            if (cap != 60 && cap != 120)
+            int vsync = SilksongPatches.Settings.GetInt("vsync", -1);
+            int stored = PlayerPrefs.GetInt(PREF_FRAME_CAP, -999);
+            int storedVsync = PlayerPrefs.GetInt(PREF_VSYNC, 0);
+
+            int target;
+            if (cap != 0)
             {
-                cap = LargestAcceptedCap();
+                target = (cap < 0) ? -1 : Mathf.Clamp(cap, 30, 240);
             }
-            int stored = PlayerPrefs.GetInt(PREF_FRAME_CAP, -1);
-            int target = SilksongPatches.Settings.GetInt("fps", 0) > 0 ? cap : (stored > 0 ? stored : cap);
+            else if (stored != -999)
+            {
+                target = (stored <= 0) ? -1 : Mathf.Clamp(stored, 30, 240);
+            }
+            else
+            {
+                target = LargestAcceptedCap();
+            }
+
+            int effVsync = (vsync >= 0) ? (vsync != 0 ? 1 : 0) : (storedVsync != 0 ? 1 : 0);
+            if (target > 0) effVsync = 0;
+
             if (stored != target)
             {
                 PlayerPrefs.SetInt(PREF_FRAME_CAP, target);
                 Debug.Log($"[ResolutionConfigurator] frame cap {stored} -> {target}");
             }
-            if (PlayerPrefs.GetInt(PREF_VSYNC, 1) != 0) PlayerPrefs.SetInt(PREF_VSYNC, 0);
+            if (storedVsync != effVsync)
+            {
+                PlayerPrefs.SetInt(PREF_VSYNC, effVsync);
+            }
             PlayerPrefs.Save();
 
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = target;
-            FrameCapHolder.Install(target);
+            int effective = EffectiveTargetFrameRate(target, effVsync);
+            QualitySettings.vSyncCount = effVsync;
+            Application.targetFrameRate = effective;
         }
         catch (System.Exception ex)
         {
@@ -74,23 +118,55 @@ public static class ResolutionConfigurator
         }
     }
 
-    public static void SetLiveFrameCap(int fps)
+    public static void SetLiveVideoSettings(int fps, int vsync)
     {
         try
         {
-            int target = (fps < 90) ? 60 : 120;
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = target;
-            FrameCapHolder.Install(target);
+            int target = (fps <= 0) ? -1 : Mathf.Clamp(fps, 30, 240);
+            int effVsync = (vsync != 0) ? 1 : 0;
+            if (target > 0) effVsync = 0;
+
+            int effective = EffectiveTargetFrameRate(target, effVsync);
+            QualitySettings.vSyncCount = effVsync;
+            Application.targetFrameRate = effective;
+
             PlayerPrefs.SetInt(PREF_FRAME_CAP, target);
-            PlayerPrefs.SetInt(PREF_VSYNC, 0);
+            PlayerPrefs.SetInt(PREF_VSYNC, effVsync);
             PlayerPrefs.Save();
-            Debug.Log($"[ResolutionConfigurator] live FPS cap -> {target}");
+
+            var gm = GameManager.instance;
+            if (gm != null && gm.gameSettings != null)
+            {
+                gm.gameSettings.targetFrameRate = target;
+                gm.gameSettings.vSync = effVsync;
+            }
+
+            // Refresh open in-game Video Menu widgets if currently visible.
+            var frameCaps = Resources.FindObjectsOfTypeAll<UnityEngine.UI.MenuFrameCapSetting>();
+            for (int i = 0; i < frameCaps.Length; i++)
+            {
+                if (frameCaps[i] != null && frameCaps[i].gameObject.scene.IsValid() && frameCaps[i].isActiveAndEnabled)
+                {
+                    frameCaps[i].RefreshValueFromGameSettings();
+                }
+            }
+            var ui = UIManager.instance;
+            if (ui != null && ui.vsyncOption != null && ui.vsyncOption.isActiveAndEnabled)
+            {
+                ui.vsyncOption.RefreshValueFromGameSettings();
+            }
+
+            Debug.Log($"[ResolutionConfigurator] live video -> fps={target} vsync={effVsync} (targetFrameRate={effective})");
         }
         catch (System.Exception ex)
         {
-            Debug.LogWarning("[ResolutionConfigurator] live FPS cap error: " + ex.Message);
+            Debug.LogWarning("[ResolutionConfigurator] live video error: " + ex.Message);
         }
+    }
+
+    public static void SetLiveFrameCap(int fps)
+    {
+        SetLiveVideoSettings(fps, 0);
     }
 
     public static void SetLiveResolutionScale(int percent)
@@ -484,7 +560,16 @@ public class ResolutionGuard : MonoBehaviour
 
         if (theirs)
         {
-            if (haveShort == _settledShort) ResolutionChoice.Remember(haveShort);
+            if (haveShort == _settledShort)
+            {
+                int prev = ResolutionChoice.ShortSide;
+                ResolutionChoice.Remember(haveShort);
+                if (prev != haveShort && winShort > 0)
+                {
+                    int pct = Mathf.Clamp(Mathf.RoundToInt(haveShort * 100f / winShort), 25, 100);
+                    HarmonyOverlaySync.NotifyInGameResolutionScale(pct);
+                }
+            }
             _settledShort = haveShort;
         }
         else
@@ -535,24 +620,10 @@ public class ResolutionGuard : MonoBehaviour
     }
 }
 
+// FrameCapHolder kept as a no-op compatibility stub; HarmonyOverlaySync now
+// handles bidirectional sync between the in-game Video Menu, F10 overlay, and HGM.
 public class FrameCapHolder : MonoBehaviour
 {
-    static FrameCapHolder _instance;
-    int _cap;
-
-    public static void Install(int cap)
-    {
-        if (_instance != null) { _instance._cap = cap; return; }
-        var go = new GameObject("__FrameCapHolder__");
-        DontDestroyOnLoad(go);
-        _instance = go.AddComponent<FrameCapHolder>();
-        _instance._cap = cap;
-    }
-
-    void Update()
-    {
-        if (QualitySettings.vSyncCount != 0) QualitySettings.vSyncCount = 0;
-        if (Application.targetFrameRate != _cap) Application.targetFrameRate = _cap;
-    }
+    public static void Install(int cap) { }
 }
 #endif

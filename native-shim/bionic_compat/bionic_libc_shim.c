@@ -60,10 +60,32 @@ static LogLevel map_android_prio(int prio) {
     }
 }
 
+typedef void (*ohand_log_append_fn)(int32_t level, const char* tag, const char* msg);
+static ohand_log_append_fn g_ohand_log_fn = NULL;
+static int g_ohand_log_looked_up = 0;
+
+static void forward_to_ohand_ring(int prio, const char* tag, const char* text) {
+    if (!g_ohand_log_looked_up) {
+        g_ohand_log_looked_up = 1;
+        void* h = dlopen("libohand.so", RTLD_NOW | RTLD_NOLOAD);
+        if (h) {
+            g_ohand_log_fn = (ohand_log_append_fn)dlsym(h, "ohand_log_append");
+        }
+        if (!g_ohand_log_fn) {
+            g_ohand_log_fn = (ohand_log_append_fn)dlsym(RTLD_DEFAULT, "ohand_log_append");
+        }
+    }
+    if (g_ohand_log_fn) {
+        int32_t lv = (prio >= 6) ? 3 : ((prio == 5) ? 2 : 1);
+        g_ohand_log_fn(lv, tag, text);
+    }
+}
+
 SHIM_EXPORT int __android_log_write(int prio, const char* tag, const char* text) {
     const char* safe_tag = (tag && tag[0]) ? tag : "Unity";
     const char* safe_txt = text ? text : "";
     OH_LOG_Print(LOG_APP, map_android_prio(prio), SHIM_LOG_DOMAIN, safe_tag, "%{public}s", safe_txt);
+    forward_to_ohand_ring(prio, safe_tag, safe_txt);
     return (int)strlen(safe_txt);
 }
 

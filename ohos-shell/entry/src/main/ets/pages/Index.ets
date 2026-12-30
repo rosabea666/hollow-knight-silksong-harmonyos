@@ -1,6 +1,7 @@
-import { common } from '@kit.AbilityKit';
-import { fileIo as fs } from '@kit.CoreFileKit';
-import { window } from '@kit.ArkUI';
+import { common, bundleManager, Want } from '@kit.AbilityKit';
+import { deviceInfo, pasteboard } from '@kit.BasicServicesKit';
+import { fileIo as fs, picker } from '@kit.CoreFileKit';
+import { window, display, LengthMetrics } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import ohosBridge from 'libohos_bridge.so';
 import {
@@ -75,6 +76,7 @@ type UiLang = 'zh' | 'en';
 interface OverlayConfig {
   resScale: number;
   fpsCap: number;
+  vsyncEnabled?: boolean;
   wideAspect: boolean;
   skipIntro: boolean;
   perfOverlay: boolean;
@@ -95,16 +97,60 @@ interface NativeStatusInfo {
   vfsOverrides: number;
 }
 
+@Component
+struct OverlayOptionChip {
+  @Prop chipText: string = '';
+  @Prop selected: boolean = false;
+  onSelect: () => void = () => {};
+
+  build() {
+    Button(this.chipText)
+      .fontSize(13)
+      .height(34)
+      .padding({ left: 14, right: 14 })
+      .backgroundColor(this.selected ? '#D99B4E' : '#242B3A')
+      .fontColor(this.selected ? '#11141B' : '#DFE5F0')
+      .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
+      .border({ width: 1, color: this.selected ? '#F0B96B' : '#333D52', radius: 8 })
+      .onClick(() => {
+        this.onSelect();
+      })
+  }
+}
+
+@Component
+struct OverlayTabPill {
+  @Prop tabTitle: string = '';
+  @Prop tabActive: boolean = false;
+  onSelect: () => void = () => {};
+
+  build() {
+    Button(this.tabTitle)
+      .fontSize(12)
+      .height(34)
+      .padding({ left: 12, right: 12 })
+      .backgroundColor(this.tabActive ? '#D99B4E' : Color.Transparent)
+      .fontColor(this.tabActive ? '#11141B' : '#B5C0D4')
+      .fontWeight(this.tabActive ? FontWeight.Bold : FontWeight.Medium)
+      .borderRadius(9)
+      .onClick(() => {
+        this.onSelect();
+      })
+  }
+}
+
 @Entry
 @Component
 struct Index {
   @State showOverlay: boolean = false;
-  @State activeTab: number = 0; // 0: Display/Perf, 1: Touch, 2: Saves, 3: Mods, 4: Assets
+  @State activeTab: number = 0; // 0: Display, 1: Touch, 2: Saves, 3: Mods, 4: Assets, 5: System/Logs, 6: About
   @State lang: UiLang = 'zh';
   @State statusText: string = '';
   @State vfsOverrides: number = 0;
   @State resScale: number = 75;
   @State fpsCap: number = 120;
+  @State vsyncEnabled: boolean = false;
+  @State maxDisplayHz: number = 120;
   @State wideAspect: boolean = true;
   @State skipIntro: boolean = false;
   @State perfOverlay: boolean = false;
@@ -151,21 +197,78 @@ struct Index {
   @State assetVerifyBusy: boolean = false;
   @State confirmClearAssets: boolean = false;
 
+  // System diagnostics, logs & about state
+  @State logMinLevel: number = 0; // 0: ALL, 1: INFO+, 2: WARN+, 3: ERROR
+  @State systemLogsText: string = '';
+  @State systemLogLineCount: number = 0;
+  @State systemMessage: string = '';
+  @State diagSummaryText: string = '';
+  @State appVersionName: string = '2.0.2';
+  @State appVersionCode: number = 2000002;
+  @State appBundleName: string = 'com.silksong.harmonyos';
+  @State deviceModelName: string = 'HarmonyOS Device';
+  @State deviceOsVersion: string = 'HarmonyOS';
+  @State aboutMessage: string = '';
+
   private altPressed: boolean = false;
   private consumedKeyUps: Set<number> = new Set<number>();
   private statusTimerId: number = -1;
   private downloadCtrl: AssetDownloadController = new AssetDownloadController();
+  private overlayContentScroller: Scroller = new Scroller();
 
   private t(zh: string, en: string): string {
     return this.lang === 'zh' ? zh : en;
   }
 
+  private detectDisplayMaxRefreshRate(): number {
+    let maxHz = 120;
+    try {
+      const disp = display.getDefaultDisplaySync();
+      if (disp) {
+        let detected = 0;
+        if (typeof disp.refreshRate === 'number' && disp.refreshRate >= 30 && disp.refreshRate <= 240) {
+          detected = Math.round(disp.refreshRate);
+        }
+        const supported = disp.supportedRefreshRates;
+        if (supported && supported.length > 0) {
+          for (let i = 0; i < supported.length; i++) {
+            const hz = Math.round(supported[i]);
+            if (hz >= 30 && hz <= 240 && hz > detected) {
+              detected = hz;
+            }
+          }
+        }
+        if (detected >= 30) {
+          maxHz = detected;
+        }
+      }
+    } catch (e) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Failed to query display refresh rate: %{public}s', String(e));
+    }
+    return maxHz;
+  }
+
   aboutToAppear(): void {
+    this.loadAppAndDeviceInfo();
+    this.maxDisplayHz = this.detectDisplayMaxRefreshRate();
+    ohosBridge.setDisplayRefreshRate(this.maxDisplayHz);
+    ohosBridge.appendUiLog(1, `Startup device=${this.deviceModelName} os=${this.deviceOsVersion} maxHz=${this.maxDisplayHz} v=${this.appVersionName}`);
     this.loadConfig();
     this.touchConfig = loadTouchConfig(this.getFilesDir());
     this.touchConfigVersion++;
     this.physicalPadCount = ohosBridge.getPhysicalGamepadCount();
     ohosBridge.setFpsCap(this.fpsCap);
+    ohosBridge.setVsyncEnabled(this.vsyncEnabled);
+    ohosBridge.registerVideoSettingsCallback((fps: number, vsync: number, resScale: number) => {
+      const normFps = (fps <= 0) ? -1 : Math.max(30, Math.min(240, Math.round(fps)));
+      const normVsync = vsync !== 0;
+      this.fpsCap = normFps;
+      this.vsyncEnabled = normVsync;
+      if (resScale >= 25 && resScale <= 100) {
+        this.resScale = Math.round(resScale);
+      }
+      this.persistOverlayConfigOnly();
+    });
     ohosBridge.registerOverlayToggleCallback(() => {
       if (this.assetsReady) {
         this.toggleOverlay();
@@ -611,9 +714,12 @@ struct Index {
       this.refreshAssetsState(false);
       this.refreshFreeSpace();
       this.refreshStatus();
+      this.refreshSystemLogs();
       this.saveMessage = '';
       this.modMessage = '';
       this.assetTabMessage = '';
+      this.systemMessage = '';
+      this.aboutMessage = '';
       this.confirmClearAssets = false;
       this.startStatusPolling();
     } else {
@@ -647,11 +753,14 @@ struct Index {
       if (fs.accessSync(cfgPath)) {
         const text = fs.readTextSync(cfgPath);
         const parsed = JSON.parse(text) as OverlayConfig;
-        if (parsed.resScale === 50 || parsed.resScale === 75 || parsed.resScale === 100) {
-          this.resScale = parsed.resScale;
+        if (typeof parsed.resScale === 'number' && parsed.resScale >= 25 && parsed.resScale <= 100) {
+          this.resScale = Math.round(parsed.resScale);
         }
-        if (parsed.fpsCap === 60 || parsed.fpsCap === 120) {
-          this.fpsCap = parsed.fpsCap;
+        if (typeof parsed.fpsCap === 'number' && (parsed.fpsCap <= 0 || (parsed.fpsCap >= 30 && parsed.fpsCap <= 240))) {
+          this.fpsCap = parsed.fpsCap <= 0 ? -1 : Math.round(parsed.fpsCap);
+        }
+        if (typeof parsed.vsyncEnabled === 'boolean') {
+          this.vsyncEnabled = parsed.vsyncEnabled;
         }
         if (typeof parsed.wideAspect === 'boolean') {
           this.wideAspect = parsed.wideAspect;
@@ -690,7 +799,7 @@ struct Index {
     fs.renameSync(tmpPath, targetPath);
   }
 
-  private persistConfig(): void {
+  private persistOverlayConfigOnly(): void {
     const dir = this.getFilesDir();
     if (!dir) {
       return;
@@ -699,6 +808,7 @@ struct Index {
       const cfg: OverlayConfig = {
         resScale: this.resScale,
         fpsCap: this.fpsCap,
+        vsyncEnabled: this.vsyncEnabled,
         wideAspect: this.wideAspect,
         skipIntro: this.skipIntro,
         perfOverlay: this.perfOverlay,
@@ -707,10 +817,23 @@ struct Index {
         customMirrorUrl: this.customMirrorUrl,
       };
       this.writeAtomicText(`${dir}/overlay-config.json`, JSON.stringify(cfg, null, 2));
+    } catch (e) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Failed to persist overlay-config.json: %{public}s', String(e));
+    }
+  }
+
+  private persistConfig(): void {
+    const dir = this.getFilesDir();
+    if (!dir) {
+      return;
+    }
+    try {
+      this.persistOverlayConfigOnly();
 
       const gameSettings = [
         `res_scale=${this.resScale}`,
         `fps=${this.fpsCap}`,
+        `vsync=${this.vsyncEnabled ? 1 : 0}`,
         `wide_aspect=${this.wideAspect ? 1 : 0}`,
         `skip_intro=${this.skipIntro ? 1 : 0}`,
         `perf_overlay=${this.perfOverlay ? 1 : 0}`,
@@ -1040,37 +1163,208 @@ struct Index {
     return true;
   }
 
-  @Builder
-  private optionChip(label: string, active: boolean, onClickAction: () => void) {
-    Button(label)
-      .fontSize(13)
-      .height(34)
-      .backgroundColor(active ? '#D99B4E' : '#262C38')
-      .fontColor(active ? '#11141B' : '#EAECEF')
-      .fontWeight(active ? FontWeight.Bold : FontWeight.Normal)
-      .borderRadius(6)
-      .onClick(onClickAction)
+  private loadAppAndDeviceInfo(): void {
+    try {
+      const bInfo = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+      if (bInfo) {
+        if (bInfo.versionName) {
+          this.appVersionName = bInfo.versionName;
+        }
+        if (bInfo.versionCode > 0) {
+          this.appVersionCode = bInfo.versionCode;
+        }
+        if (bInfo.name) {
+          this.appBundleName = bInfo.name;
+        }
+      }
+    } catch (_e) {
+      // Keep fallback metadata.
+    }
+    try {
+      this.deviceModelName = deviceInfo.marketName || deviceInfo.productModel || 'HarmonyOS Device';
+      this.deviceOsVersion = deviceInfo.osFullName || deviceInfo.displayVersion || 'HarmonyOS';
+    } catch (_e) {
+      // Keep fallback device info.
+    }
   }
 
-  @Builder
-  private tabButton(index: number, title: string) {
-    Button(title)
-      .fontSize(12)
-      .height(34)
-      .padding({ left: 6, right: 6 })
-      .layoutWeight(1)
-      .backgroundColor(this.activeTab === index ? '#D99B4E' : '#1E2430')
-      .fontColor(this.activeTab === index ? '#11141B' : '#C8D0DF')
-      .fontWeight(this.activeTab === index ? FontWeight.Bold : FontWeight.Medium)
-      .borderRadius(7)
-      .onClick(() => {
-        this.activeTab = index;
-        if (index === 2) {
-          this.refreshSaves();
-        } else if (index === 3) {
-          this.refreshMods();
+  private refreshSystemLogs(): void {
+    try {
+      const raw = ohosBridge.getRecentLogs(this.logMinLevel);
+      this.systemLogsText = raw;
+      if (raw.length === 0) {
+        this.systemLogLineCount = 0;
+      } else {
+        this.systemLogLineCount = raw.split('\n').length;
+      }
+    } catch (e) {
+      this.systemLogsText = '';
+      this.systemLogLineCount = 0;
+      this.systemMessage = this.t(`读取日志失败：${String(e)}`, `Failed to read logs: ${String(e)}`);
+    }
+  }
+
+  private runSystemDiagnostics(): void {
+    this.refreshStatus();
+    const summary = this.refreshAssetsState(false);
+    this.refreshFreeSpace();
+    const fpsDesc = this.fpsCap <= 0 ? 'Uncapped' : `${this.fpsCap}Hz`;
+    const report = [
+      `Device: ${this.deviceModelName} (${this.deviceOsVersion})`,
+      `Display: Max ${this.maxDisplayHz}Hz | Scale=${this.resScale}% | Cap=${fpsDesc} | VSync=${this.vsyncEnabled ? 'ON' : 'OFF'}`,
+      `Assets: ${summary.installedCount}/${summary.totalCount} packs ready=${summary.ready} | Free=${formatBytesHuman(this.freeSpaceBytes)}`,
+      `Runtime: ${this.statusText}`,
+    ].join('\n');
+    this.diagSummaryText = report;
+    ohosBridge.appendUiLog(1, `[Diagnostics] ${report.replace(/\n/g, ' ; ')}`);
+    this.refreshSystemLogs();
+    this.systemMessage = this.t('运行诊断完成，已同步写入系统日志。', 'Diagnostics complete and written to system log.');
+  }
+
+  private clearTempDownloadCache(): void {
+    const cacheDir = this.getCacheDir();
+    if (!cacheDir) {
+      this.systemMessage = this.t('缓存目录不可用', 'Cache directory unavailable');
+      return;
+    }
+    let removed = 0;
+    try {
+      if (fs.accessSync(cacheDir)) {
+        const entries: Array<string> = fs.listFileSync(cacheDir);
+        for (let i = 0; i < entries.length; i++) {
+          const full = `${cacheDir}/${entries[i]}`;
+          try {
+            const st = fs.statSync(full);
+            if (st.isDirectory()) {
+              fs.rmdirSync(full);
+            } else {
+              fs.unlinkSync(full);
+            }
+            removed++;
+          } catch (_err) {
+            // Skip busy cache files.
+          }
         }
-      })
+      }
+      this.refreshFreeSpace();
+      ohosBridge.appendUiLog(1, `Cleared ${removed} temporary cache entry(s)`);
+      this.refreshSystemLogs();
+      this.systemMessage = this.t(`已清理 ${removed} 个临时缓存项。`, `Cleared ${removed} temporary cache item(s).`);
+    } catch (e) {
+      this.systemMessage = this.t(`清理缓存失败：${String(e)}`, `Cache cleanup failed: ${String(e)}`);
+    }
+  }
+
+  private copyTextToClipboard(text: string, okMsg: string, forAbout: boolean = false): void {
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+      const sysPb = pasteboard.getSystemPasteboard();
+      sysPb.setData(data).then(() => {
+        if (forAbout) {
+          this.aboutMessage = okMsg;
+        } else {
+          this.systemMessage = okMsg;
+        }
+      }).catch((e: Error) => {
+        const errText = this.t(`复制失败：${String(e)}`, `Copy failed: ${String(e)}`);
+        if (forAbout) {
+          this.aboutMessage = errText;
+        } else {
+          this.systemMessage = errText;
+        }
+      });
+    } catch (e) {
+      const errText = this.t(`复制失败：${String(e)}`, `Copy failed: ${String(e)}`);
+      if (forAbout) {
+        this.aboutMessage = errText;
+      } else {
+        this.systemMessage = errText;
+      }
+    }
+  }
+
+  private async exportSystemLogs(): Promise<void> {
+    const ctx = this.getHostContext();
+    if (!ctx) {
+      this.systemMessage = this.t('上下文不可用', 'Context unavailable');
+      return;
+    }
+    try {
+      this.refreshSystemLogs();
+      const docPicker = new picker.DocumentViewPicker(ctx);
+      const saveOpts = new picker.DocumentSaveOptions();
+      const now = new Date();
+      const pad = (n: number): string => (n < 10 ? `0${n}` : `${n}`);
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      saveOpts.newFileNames = [`silksong_ohos_${stamp}.log`];
+      const uris: Array<string> = await docPicker.save(saveOpts);
+      if (!uris || uris.length === 0) {
+        this.systemMessage = this.t('已取消导出日志。', 'Log export cancelled.');
+        return;
+      }
+      const header = [
+        '=== Hollow Knight: Silksong HarmonyOS Runtime Log ===',
+        `App: ${this.appBundleName} v${this.appVersionName} (${this.appVersionCode})`,
+        `Device: ${this.deviceModelName} | OS: ${this.deviceOsVersion}`,
+        `Display: Max ${this.maxDisplayHz}Hz | Scale=${this.resScale}% | FPSCap=${this.fpsCap} | VSync=${this.vsyncEnabled ? 1 : 0}`,
+        `Status: ${this.statusText}`,
+        '=====================================================',
+        '',
+      ].join('\n');
+      const content = header + (this.systemLogsText || '(no logs recorded)');
+      const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(file.fd, content);
+      } finally {
+        fs.closeSync(file.fd);
+      }
+      this.systemMessage = this.t('日志已导出成功，可直接发送用于问题排查。', 'Runtime log exported successfully.');
+    } catch (e) {
+      this.systemMessage = this.t(`导出日志失败：${String(e)}`, `Log export failed: ${String(e)}`);
+    }
+  }
+
+  private openExternalUrl(url: string, label: string): void {
+    const ctx = this.getHostContext();
+    if (!ctx) {
+      this.copyTextToClipboard(url, this.t(`已复制 ${label} 链接`, `Copied ${label} link`), true);
+      return;
+    }
+    const want: Want = {
+      action: 'ohos.want.action.viewData',
+      entities: ['entity.system.browsable'],
+      uri: url,
+    };
+    ctx.startAbility(want).then(() => {
+      this.aboutMessage = this.t(`已打开 ${label}`, `Opened ${label}`);
+    }).catch(() => {
+      this.copyTextToClipboard(
+        url,
+        this.t(`未能自动拉起浏览器，已复制 ${label} 链接：${url}`, `Copied ${label} URL: ${url}`),
+        true
+      );
+    });
+  }
+
+  private switchOverlayTab(index: number): void {
+    this.activeTab = index;
+    try {
+      this.overlayContentScroller.scrollEdge(Edge.Top);
+    } catch (_e) {
+      // Ignore if scroller is not attached yet.
+    }
+    if (index === 2) {
+      this.refreshSaves();
+    } else if (index === 3) {
+      this.refreshMods();
+    } else if (index === 4) {
+      this.refreshAssetsState(false);
+      this.refreshFreeSpace();
+    } else if (index === 5) {
+      this.refreshStatus();
+      this.refreshFreeSpace();
+      this.refreshSystemLogs();
+    }
   }
 
   @Builder
@@ -1136,30 +1430,30 @@ struct Index {
           .width('100%')
 
         Row({ space: 8 }) {
-          this.optionChip(
-            this.t('固定摇杆', 'Fixed Stick'),
-            this.touchConfig.moveMode === 'fixed_stick',
-            () => {
+          OverlayOptionChip({
+            chipText: this.t('固定摇杆', 'Fixed Stick'),
+            selected: this.touchConfig.moveMode === 'fixed_stick',
+            onSelect: () => {
               applyMoveModeVisibility(this.touchConfig, 'fixed_stick');
               this.persistTouchConfig();
             }
-          )
-          this.optionChip(
-            this.t('浮动摇杆', 'Floating Stick'),
-            this.touchConfig.moveMode === 'floating_stick',
-            () => {
+          })
+          OverlayOptionChip({
+            chipText: this.t('浮动摇杆', 'Floating Stick'),
+            selected: this.touchConfig.moveMode === 'floating_stick',
+            onSelect: () => {
               applyMoveModeVisibility(this.touchConfig, 'floating_stick');
               this.persistTouchConfig();
             }
-          )
-          this.optionChip(
-            this.t('十字方向键', 'D-Pad'),
-            this.touchConfig.moveMode === 'dpad',
-            () => {
+          })
+          OverlayOptionChip({
+            chipText: this.t('十字方向键', 'D-Pad'),
+            selected: this.touchConfig.moveMode === 'dpad',
+            onSelect: () => {
               applyMoveModeVisibility(this.touchConfig, 'dpad');
               this.persistTouchConfig();
             }
-          )
+          })
         }
         .width('100%')
       }
@@ -1173,34 +1467,34 @@ struct Index {
           .width('100%')
 
         Row({ space: 8 }) {
-          this.optionChip(
-            this.t('十字键 D-Pad', 'D-Pad'),
-            this.isControlVisible('dpad'),
-            () => {
+          OverlayOptionChip({
+            chipText: this.t('十字键 D-Pad', 'D-Pad'),
+            selected: this.isControlVisible('dpad'),
+            onSelect: () => {
               this.setControlVisible('dpad', !this.isControlVisible('dpad'));
             }
-          )
-          this.optionChip(
-            this.t('右摇杆 R', 'Right Stick'),
-            this.isControlVisible('right_stick'),
-            () => {
+          })
+          OverlayOptionChip({
+            chipText: this.t('右摇杆 R', 'Right Stick'),
+            selected: this.isControlVisible('right_stick'),
+            onSelect: () => {
               this.setControlVisible('right_stick', !this.isControlVisible('right_stick'));
             }
-          )
-          this.optionChip(
-            'L3',
-            this.isControlVisible('btn_l3'),
-            () => {
+          })
+          OverlayOptionChip({
+            chipText: 'L3',
+            selected: this.isControlVisible('btn_l3'),
+            onSelect: () => {
               this.setControlVisible('btn_l3', !this.isControlVisible('btn_l3'));
             }
-          )
-          this.optionChip(
-            'R3',
-            this.isControlVisible('btn_r3'),
-            () => {
+          })
+          OverlayOptionChip({
+            chipText: 'R3',
+            selected: this.isControlVisible('btn_r3'),
+            onSelect: () => {
               this.setControlVisible('btn_r3', !this.isControlVisible('btn_r3'));
             }
-          )
+          })
         }
         .width('100%')
       }
@@ -1337,114 +1631,334 @@ struct Index {
 
   @Builder
   private displayPerfTab() {
-    Column({ space: 14 }) {
-      // Resolution Scale
-      Row({ space: 8 }) {
-        Text(this.t('渲染分辨率缩放', 'Render Scale')).fontSize(14).fontColor('#E2E6EE').width(135)
-        this.optionChip('50%', this.resScale === 50, () => {
-          this.resScale = 50;
-          this.persistConfig();
-        })
-        this.optionChip('75%', this.resScale === 75, () => {
-          this.resScale = 75;
-          this.persistConfig();
-        })
-        this.optionChip('100%', this.resScale === 100, () => {
-          this.resScale = 100;
-          this.persistConfig();
-        })
+    Column({ space: 12 }) {
+      // Card 1: Graphics & Frame Rate (Bidirectional Sync)
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          Text(this.t('画面与帧率', 'Graphics & Frame Rate'))
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#E8C382')
+            .layoutWeight(1)
+          Text(this.t(`与游戏菜单双向同步 · 最高 ${this.maxDisplayHz}Hz`, `2-Way Sync · Max ${this.maxDisplayHz}Hz`))
+            .fontSize(11)
+            .fontColor('#9BB2D4')
+            .backgroundColor('#222B3D')
+            .borderRadius(6)
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+        }
+        .width('100%')
+
+        // Resolution Scale
+        Column({ space: 8 }) {
+          Row() {
+            Text(this.t('渲染分辨率缩放', 'Render Resolution Scale'))
+              .fontSize(14)
+              .fontColor('#EAEFF8')
+              .layoutWeight(1)
+            Text(`${this.resScale}%`)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#E8C382')
+          }
+          .width('100%')
+
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+            OverlayOptionChip({
+              chipText: '50%',
+              selected: this.resScale === 50,
+              onSelect: () => {
+                this.resScale = 50;
+                ohosBridge.appendUiLog(1, 'Overlay set resScale=50%');
+                this.persistConfig();
+              }
+            })
+            OverlayOptionChip({
+              chipText: '75%',
+              selected: this.resScale === 75,
+              onSelect: () => {
+                this.resScale = 75;
+                ohosBridge.appendUiLog(1, 'Overlay set resScale=75%');
+                this.persistConfig();
+              }
+            })
+            OverlayOptionChip({
+              chipText: '100%',
+              selected: this.resScale === 100,
+              onSelect: () => {
+                this.resScale = 100;
+                ohosBridge.appendUiLog(1, 'Overlay set resScale=100%');
+                this.persistConfig();
+              }
+            })
+            if (this.resScale !== 50 && this.resScale !== 75 && this.resScale !== 100) {
+              OverlayOptionChip({
+                chipText: this.t(`自定义 ${this.resScale}%`, `Custom ${this.resScale}%`),
+                selected: true,
+                onSelect: () => {
+                  // Keep custom resolution chosen in the in-game Video Menu.
+                }
+              })
+            }
+          }
+          .width('100%')
+        }
+        .width('100%')
+
+        Divider().color('#242D3F')
+
+        // Frame Rate Cap
+        Column({ space: 8 }) {
+          Row() {
+            Text(this.t('帧率上限', 'Frame Rate Cap'))
+              .fontSize(14)
+              .fontColor('#EAEFF8')
+              .layoutWeight(1)
+            Text(this.fpsCap <= 0 ? this.t('不限', 'Uncapped') : `${this.fpsCap} Hz`)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#E8C382')
+          }
+          .width('100%')
+
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+            OverlayOptionChip({
+              chipText: this.t('不限', 'Off'),
+              selected: this.fpsCap <= 0,
+              onSelect: () => {
+                this.fpsCap = -1;
+                ohosBridge.setFpsCap(-1);
+                ohosBridge.appendUiLog(1, 'Overlay set fpsCap=Uncapped (-1)');
+                this.persistConfig();
+              }
+            })
+            OverlayOptionChip({
+              chipText: '30 Hz',
+              selected: this.fpsCap === 30,
+              onSelect: () => {
+                this.fpsCap = 30;
+                this.vsyncEnabled = false;
+                ohosBridge.setVsyncEnabled(false);
+                ohosBridge.setFpsCap(30);
+                ohosBridge.appendUiLog(1, 'Overlay set fpsCap=30Hz vsync=0');
+                this.persistConfig();
+              }
+            })
+            OverlayOptionChip({
+              chipText: '60 Hz',
+              selected: this.fpsCap === 60,
+              onSelect: () => {
+                this.fpsCap = 60;
+                this.vsyncEnabled = false;
+                ohosBridge.setVsyncEnabled(false);
+                ohosBridge.setFpsCap(60);
+                ohosBridge.appendUiLog(1, 'Overlay set fpsCap=60Hz vsync=0');
+                this.persistConfig();
+              }
+            })
+            if (this.maxDisplayHz >= 90) {
+              OverlayOptionChip({
+                chipText: '90 Hz',
+                selected: this.fpsCap === 90,
+                onSelect: () => {
+                  this.fpsCap = 90;
+                  this.vsyncEnabled = false;
+                  ohosBridge.setVsyncEnabled(false);
+                  ohosBridge.setFpsCap(90);
+                  ohosBridge.appendUiLog(1, 'Overlay set fpsCap=90Hz vsync=0');
+                  this.persistConfig();
+                }
+              })
+            }
+            if (this.maxDisplayHz >= 120) {
+              OverlayOptionChip({
+                chipText: '120 Hz',
+                selected: this.fpsCap === 120,
+                onSelect: () => {
+                  this.fpsCap = 120;
+                  this.vsyncEnabled = false;
+                  ohosBridge.setVsyncEnabled(false);
+                  ohosBridge.setFpsCap(120);
+                  ohosBridge.appendUiLog(1, 'Overlay set fpsCap=120Hz vsync=0');
+                  this.persistConfig();
+                }
+              })
+            }
+            if (this.maxDisplayHz >= 144) {
+              OverlayOptionChip({
+                chipText: '144 Hz',
+                selected: this.fpsCap === 144,
+                onSelect: () => {
+                  this.fpsCap = 144;
+                  this.vsyncEnabled = false;
+                  ohosBridge.setVsyncEnabled(false);
+                  ohosBridge.setFpsCap(144);
+                  ohosBridge.appendUiLog(1, 'Overlay set fpsCap=144Hz vsync=0');
+                  this.persistConfig();
+                }
+              })
+            }
+          }
+          .width('100%')
+        }
+        .width('100%')
+
+        Divider().color('#242D3F')
+
+        // VSync Toggle
+        Row({ space: 12 }) {
+          Column({ space: 3 }) {
+            Text(this.t('垂直同步 (VSync)', 'Vertical Sync (VSync)'))
+              .fontSize(14)
+              .fontColor('#EAEFF8')
+            Text(this.t('按屏幕最高刷新率同步输出，减少画面撕裂；开启时自动取消固定帧率上限', 'Syncs to native refresh rate to avoid tearing; disables numeric FPS cap'))
+              .fontSize(11)
+              .fontColor('#8A96AB')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.vsyncEnabled })
+            .selectedColor('#D99B4E')
+            .onChange((isOn: boolean) => {
+              this.vsyncEnabled = isOn;
+              ohosBridge.setVsyncEnabled(isOn);
+              if (isOn) {
+                this.fpsCap = -1;
+                ohosBridge.setFpsCap(-1);
+              }
+              this.persistConfig();
+            })
+        }
+        .width('100%')
       }
       .width('100%')
+      .padding(14)
+      .backgroundColor('#181E2B')
+      .border({ width: 1, color: '#263044', radius: 12 })
 
-      // Frame Rate Cap
-      Row({ space: 8 }) {
-        Text(this.t('帧率上限', 'FPS Cap')).fontSize(14).fontColor('#E2E6EE').width(135)
-        this.optionChip('60 Hz', this.fpsCap === 60, () => {
-          this.fpsCap = 60;
-          ohosBridge.setFpsCap(60);
-          this.persistConfig();
-        })
-        this.optionChip('120 Hz', this.fpsCap === 120, () => {
-          this.fpsCap = 120;
-          ohosBridge.setFpsCap(120);
-          this.persistConfig();
-        })
-      }
-      .width('100%')
-
-      // Display Mode
-      Row({ space: 8 }) {
-        Text(this.t('窗口模式', 'Window Mode')).fontSize(14).fontColor('#E2E6EE').width(135)
-        Button(this.isFullscreen
-          ? this.t('切换为窗口化 (F11)', 'Switch to Windowed (F11)')
-          : this.t('切换为全屏 (F11)', 'Switch to Fullscreen (F11)'))
+      // Card 2: Window & Aspect Ratio
+      Column({ space: 12 }) {
+        Text(this.t('窗口与显示适配', 'Window & Display'))
           .fontSize(13)
-          .height(34)
-          .backgroundColor('#2B3444')
-          .fontColor('#EAECEF')
-          .borderRadius(6)
-          .onClick(() => {
-            void this.toggleFullscreen();
-          })
-      }
-      .width('100%')
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#E8C382')
+          .width('100%')
 
-      Divider().color('#272E3C')
+        Row({ space: 12 }) {
+          Column({ space: 3 }) {
+            Text(this.t('窗口模式', 'Window Mode'))
+              .fontSize(14)
+              .fontColor('#EAEFF8')
+            Text(this.isFullscreen
+              ? this.t('当前：全屏沉浸模式', 'Current: Fullscreen Immersive')
+              : this.t('当前：自由窗口模式', 'Current: Windowed Mode'))
+              .fontSize(11)
+              .fontColor('#8A96AB')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
 
-      // Feature Toggles
-      Row() {
-        Column({ space: 2 }) {
-          Text(this.t('宽屏 / 全面屏比例自适应', 'Native Wide Aspect')).fontSize(14).fontColor('#E2E6EE')
-          Text(this.t('消除手机全面屏、3:2 平板与 PC/2in1 窗口黑边', 'Removes letterbox bars on phones, 3:2 tablets & PC/2in1'))
-            .fontSize(11).fontColor('#8A94A8')
+          Button(this.isFullscreen
+            ? this.t('切换窗口 (F11)', 'Windowed (F11)')
+            : this.t('切换全屏 (F11)', 'Fullscreen (F11)'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .height(34)
+            .padding({ left: 14, right: 14 })
+            .backgroundColor('#273145')
+            .fontColor('#EAEFF8')
+            .border({ width: 1, color: '#384660', radius: 8 })
+            .onClick(() => {
+              void this.toggleFullscreen();
+            })
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .width('100%')
 
-        Toggle({ type: ToggleType.Switch, isOn: this.wideAspect })
-          .selectedColor('#D99B4E')
-          .onChange((isOn: boolean) => {
-            this.wideAspect = isOn;
-            this.persistConfig();
-          })
-      }
-      .width('100%')
+        Divider().color('#242D3F')
 
-      Row() {
-        Column({ space: 2 }) {
-          Text(this.t('显示实时性能监控 HUD', 'Show Performance HUD')).fontSize(14).fontColor('#E2E6EE')
-          Text(this.t('屏幕角落显示 FPS 与渲染分辨率', 'Overlay live FPS & resolution in corner'))
-            .fontSize(11).fontColor('#8A94A8')
+        Row({ space: 12 }) {
+          Column({ space: 3 }) {
+            Text(this.t('宽屏 / 全面屏比例自适应', 'Native Wide Aspect'))
+              .fontSize(14)
+              .fontColor('#EAEFF8')
+            Text(this.t('消除手机全面屏、3:2 平板与 PC/2in1 窗口黑边', 'Removes letterbox bars on phones, 3:2 tablets & PC/2in1'))
+              .fontSize(11)
+              .fontColor('#8A96AB')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.wideAspect })
+            .selectedColor('#D99B4E')
+            .onChange((isOn: boolean) => {
+              this.wideAspect = isOn;
+              this.persistConfig();
+            })
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-
-        Toggle({ type: ToggleType.Switch, isOn: this.perfOverlay })
-          .selectedColor('#D99B4E')
-          .onChange((isOn: boolean) => {
-            this.perfOverlay = isOn;
-            this.persistConfig();
-          })
+        .width('100%')
       }
       .width('100%')
+      .padding(14)
+      .backgroundColor('#181E2B')
+      .border({ width: 1, color: '#263044', radius: 12 })
 
-      Row() {
-        Column({ space: 2 }) {
-          Text(this.t('跳过开场 Logo（下次启动生效）', 'Skip Intro Logos (Next Boot)')).fontSize(14).fontColor('#E2E6EE')
-          Text(this.t('加速启动直达主菜单', 'Faster boot straight to title screen'))
-            .fontSize(11).fontColor('#8A94A8')
+      // Card 3: Diagnostics & Startup
+      Column({ space: 12 }) {
+        Text(this.t('性能监控与启动', 'Diagnostics & Startup'))
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#E8C382')
+          .width('100%')
+
+        Row({ space: 12 }) {
+          Column({ space: 3 }) {
+            Text(this.t('显示实时性能监控 HUD', 'Show Performance HUD'))
+              .fontSize(14)
+              .fontColor('#EAEFF8')
+            Text(this.t('屏幕左上角显示实时 FPS、帧耗时与渲染分辨率', 'Overlay live FPS, frame time & resolution in corner'))
+              .fontSize(11)
+              .fontColor('#8A96AB')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.perfOverlay })
+            .selectedColor('#D99B4E')
+            .onChange((isOn: boolean) => {
+              this.perfOverlay = isOn;
+              this.persistConfig();
+            })
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .width('100%')
 
-        Toggle({ type: ToggleType.Switch, isOn: this.skipIntro })
-          .selectedColor('#D99B4E')
-          .onChange((isOn: boolean) => {
-            this.skipIntro = isOn;
-            this.persistConfig();
-          })
+        Divider().color('#242D3F')
+
+        Row({ space: 12 }) {
+          Column({ space: 3 }) {
+            Text(this.t('跳过开场 Logo（下次启动生效）', 'Skip Intro Logos (Next Boot)'))
+              .fontSize(14)
+              .fontColor('#EAEFF8')
+            Text(this.t('加速启动直达主菜单', 'Faster boot straight to title screen'))
+              .fontSize(11)
+              .fontColor('#8A96AB')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.skipIntro })
+            .selectedColor('#D99B4E')
+            .onChange((isOn: boolean) => {
+              this.skipIntro = isOn;
+              this.persistConfig();
+            })
+        }
+        .width('100%')
       }
       .width('100%')
+      .padding(14)
+      .backgroundColor('#181E2B')
+      .border({ width: 1, color: '#263044', radius: 12 })
     }
     .width('100%')
   }
@@ -2204,30 +2718,30 @@ struct Index {
               .width('100%')
 
             Row({ space: 8 }) {
-              this.optionChip(
-                this.t('AtomGit (国内高速)', 'AtomGit (China)'),
-                this.selectedMirror === 'atomgit',
-                () => {
+              OverlayOptionChip({
+                chipText: this.t('AtomGit (国内高速)', 'AtomGit (China)'),
+                selected: this.selectedMirror === 'atomgit',
+                onSelect: () => {
                   this.selectedMirror = 'atomgit';
                   this.persistConfig();
                 }
-              )
-              this.optionChip(
-                this.t('GitHub (国际备源)', 'GitHub (Global)'),
-                this.selectedMirror === 'github',
-                () => {
+              })
+              OverlayOptionChip({
+                chipText: this.t('GitHub (国际备源)', 'GitHub (Global)'),
+                selected: this.selectedMirror === 'github',
+                onSelect: () => {
                   this.selectedMirror = 'github';
                   this.persistConfig();
                 }
-              )
-              this.optionChip(
-                this.t('自定义 URL', 'Custom URL'),
-                this.selectedMirror === 'custom',
-                () => {
+              })
+              OverlayOptionChip({
+                chipText: this.t('自定义 URL', 'Custom URL'),
+                selected: this.selectedMirror === 'custom',
+                onSelect: () => {
                   this.selectedMirror = 'custom';
                   this.persistConfig();
                 }
-              )
+              })
             }
             .width('100%')
 
@@ -2415,6 +2929,480 @@ struct Index {
     .backgroundColor('#0B0E14')
   }
 
+  @Builder
+  private systemLogTab() {
+    Column({ space: 12 }) {
+      // Card 1: System & Diagnostics
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Text(this.t('系统与运行诊断', 'System & Diagnostics'))
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#E8C382')
+            .layoutWeight(1)
+          Text(`${this.appBundleName} · v${this.appVersionName}`)
+            .fontSize(11)
+            .fontColor('#9BB2D4')
+            .backgroundColor('#222B3D')
+            .borderRadius(6)
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+        }
+        .width('100%')
+
+        // Diagnostic info rows
+        Column({ space: 6 }) {
+          Row() {
+            Text(this.t('设备与系统', 'Device & OS')).fontSize(12).fontColor('#8A96AB').width(100)
+            Text(`${this.deviceModelName} · ${this.deviceOsVersion}`)
+              .fontSize(12)
+              .fontColor('#EAEFF8')
+              .layoutWeight(1)
+              .textAlign(TextAlign.End)
+          }
+          .width('100%')
+
+          Row() {
+            Text(this.t('屏幕与画面', 'Display')).fontSize(12).fontColor('#8A96AB').width(100)
+            Text(this.t(
+              `最高 ${this.maxDisplayHz}Hz · 缩放 ${this.resScale}% · 帧率 ${this.fpsCap <= 0 ? '不限' : this.fpsCap + 'Hz'} · VSync ${this.vsyncEnabled ? '开' : '关'}`,
+              `Max ${this.maxDisplayHz}Hz · Scale ${this.resScale}% · Cap ${this.fpsCap <= 0 ? 'Off' : this.fpsCap + 'Hz'} · VSync ${this.vsyncEnabled ? 'On' : 'Off'}`
+            ))
+              .fontSize(12)
+              .fontColor('#EAEFF8')
+              .layoutWeight(1)
+              .textAlign(TextAlign.End)
+          }
+          .width('100%')
+
+          Row() {
+            Text(this.t('资源与存储', 'Assets & Disk')).fontSize(12).fontColor('#8A96AB').width(100)
+            Text(this.t(
+              `分包 ${this.assetSummary ? this.assetSummary.installedCount : 0}/${this.assetSummary ? this.assetSummary.totalCount : 0} · 剩余空间 ${formatBytesHuman(this.freeSpaceBytes)}`,
+              `Packs ${this.assetSummary ? this.assetSummary.installedCount : 0}/${this.assetSummary ? this.assetSummary.totalCount : 0} · Free ${formatBytesHuman(this.freeSpaceBytes)}`
+            ))
+              .fontSize(12)
+              .fontColor('#EAEFF8')
+              .layoutWeight(1)
+              .textAlign(TextAlign.End)
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding(10)
+        .backgroundColor('#131823')
+        .border({ width: 1, color: '#242D3F', radius: 8 })
+
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          Button(this.t('运行诊断', 'Run Diagnostics'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .height(34)
+            .padding({ left: 14, right: 14 })
+            .backgroundColor('#D99B4E')
+            .fontColor('#11141B')
+            .borderRadius(8)
+            .onClick(() => {
+              this.runSystemDiagnostics();
+            })
+
+          Button(this.t('清理临时缓存', 'Clear Temp Cache'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .height(34)
+            .padding({ left: 14, right: 14 })
+            .backgroundColor('#273145')
+            .fontColor('#EAEFF8')
+            .border({ width: 1, color: '#384660', radius: 8 })
+            .onClick(() => {
+              this.clearTempDownloadCache();
+            })
+
+          Button(this.t('退出并重启应用', 'Exit to Restart'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .height(34)
+            .padding({ left: 14, right: 14 })
+            .backgroundColor('#3A2528')
+            .fontColor('#F5B4B8')
+            .border({ width: 1, color: '#5A343A', radius: 8 })
+            .onClick(() => {
+              this.exitToRestart();
+            })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(14)
+      .backgroundColor('#181E2B')
+      .border({ width: 1, color: '#263044', radius: 12 })
+
+      // Card 2: Runtime System Logs
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Text(this.t('系统日志', 'System Logs'))
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#E8C382')
+            .layoutWeight(1)
+          Text(this.t(`共 ${this.systemLogLineCount} 条`, `${this.systemLogLineCount} lines`))
+            .fontSize(11)
+            .fontColor('#9BB2D4')
+            .backgroundColor('#222B3D')
+            .borderRadius(6)
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+        }
+        .width('100%')
+
+        // Level filter
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          OverlayOptionChip({
+            chipText: this.t('全部', 'ALL'),
+            selected: this.logMinLevel === 0,
+            onSelect: () => {
+              this.logMinLevel = 0;
+              this.refreshSystemLogs();
+            }
+          })
+          OverlayOptionChip({
+            chipText: 'INFO+',
+            selected: this.logMinLevel === 1,
+            onSelect: () => {
+              this.logMinLevel = 1;
+              this.refreshSystemLogs();
+            }
+          })
+          OverlayOptionChip({
+            chipText: 'WARN+',
+            selected: this.logMinLevel === 2,
+            onSelect: () => {
+              this.logMinLevel = 2;
+              this.refreshSystemLogs();
+            }
+          })
+          OverlayOptionChip({
+            chipText: 'ERROR',
+            selected: this.logMinLevel === 3,
+            onSelect: () => {
+              this.logMinLevel = 3;
+              this.refreshSystemLogs();
+            }
+          })
+        }
+        .width('100%')
+
+        // Log action buttons
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          Button(this.t('刷新日志', 'Refresh'))
+            .fontSize(12)
+            .height(32)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor('#273145')
+            .fontColor('#EAEFF8')
+            .border({ width: 1, color: '#384660', radius: 7 })
+            .onClick(() => {
+              this.refreshSystemLogs();
+              this.systemMessage = this.t('已刷新最新运行日志。', 'Logs refreshed.');
+            })
+
+          Button(this.t('复制日志', 'Copy All'))
+            .fontSize(12)
+            .height(32)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor('#273145')
+            .fontColor('#EAEFF8')
+            .border({ width: 1, color: '#384660', radius: 7 })
+            .onClick(() => {
+              this.refreshSystemLogs();
+              this.copyTextToClipboard(
+                this.systemLogsText || '(empty)',
+                this.t('已复制全部系统日志到剪贴板。', 'Copied system logs to clipboard.'),
+                false
+              );
+            })
+
+          Button(this.t('导出 .log 文件', 'Export .log'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .height(32)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor('#274736')
+            .fontColor('#A8E6C3')
+            .border({ width: 1, color: '#3B6E52', radius: 7 })
+            .onClick(() => {
+              void this.exportSystemLogs();
+            })
+
+          Button(this.t('清空', 'Clear'))
+            .fontSize(12)
+            .height(32)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor('#2E2630')
+            .fontColor('#D9A8B0')
+            .border({ width: 1, color: '#4B3942', radius: 7 })
+            .onClick(() => {
+              ohosBridge.clearLogs();
+              this.refreshSystemLogs();
+              this.systemMessage = this.t('已清空内存日志缓冲。', 'Log buffer cleared.');
+            })
+        }
+        .width('100%')
+
+        if (this.systemMessage.length > 0) {
+          Text(this.systemMessage)
+            .fontSize(11)
+            .fontColor('#E8C382')
+            .width('100%')
+        }
+
+        // Scrollable terminal-style log viewport
+        Scroll() {
+          Text(this.systemLogsText.length > 0
+            ? this.systemLogsText
+            : this.t('暂无符合当前筛选条件的日志。可点击「运行诊断」或切换设置后刷新查看。', 'No matching logs yet. Run Diagnostics or adjust settings and tap Refresh.'))
+            .fontSize(11)
+            .fontColor('#C6D3E6')
+            .lineHeight(17)
+            .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        .width('100%')
+        .height(210)
+        .padding(10)
+        .align(Alignment.TopStart)
+        .backgroundColor('#0E121B')
+        .border({ width: 1, color: '#263044', radius: 8 })
+      }
+      .width('100%')
+      .padding(14)
+      .backgroundColor('#181E2B')
+      .border({ width: 1, color: '#263044', radius: 12 })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  private aboutTab() {
+    Column({ space: 12 }) {
+      // Version & Project Card
+      Column({ space: 10 }) {
+        Row({ space: 10 }) {
+          Column({ space: 4 }) {
+            Row({ space: 8 }) {
+              Text(this.t(`关于 ${this.appVersionName}`, `About ${this.appVersionName}`))
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+              Text(`Build ${this.appVersionCode}`)
+                .fontSize(11)
+                .fontColor('#E8C382')
+                .backgroundColor('#2B261C')
+                .border({ width: 1, color: '#52442A', radius: 6 })
+                .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+            }
+            Text(this.t(
+              '空洞骑士：丝之歌 HarmonyOS 7 原生移植启动器（Route-B ARM64 + Vulkan）',
+              'Hollow Knight: Silksong HarmonyOS 7 Native Launcher (Route-B ARM64 + Vulkan)'
+            ))
+              .fontSize(12)
+              .fontColor('#9AA7BC')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+
+        Row({ space: 8 }) {
+          Button(this.t('GitHub 源码与更新', 'GitHub Repo'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .height(36)
+            .layoutWeight(1)
+            .backgroundColor('#242D3F')
+            .fontColor('#EAEFF8')
+            .border({ width: 1, color: '#384660', radius: 8 })
+            .onClick(() => {
+              this.openExternalUrl('https://github.com/rosabea666/hollow-knight-silksong-harmonyos', 'GitHub');
+            })
+
+          Button(this.t('AtomGit 国内镜像', 'AtomGit Mirror'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .height(36)
+            .layoutWeight(1)
+            .backgroundColor('#242D3F')
+            .fontColor('#EAEFF8')
+            .border({ width: 1, color: '#384660', radius: 8 })
+            .onClick(() => {
+              this.openExternalUrl('https://atomgit.com/rosabea666/hollow-knight-silksong-harmonyos', 'AtomGit');
+            })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(14)
+      .backgroundColor('#181E2B')
+      .border({ width: 1, color: '#263044', radius: 12 })
+
+      // Quick Action Cards: Steam Official & Issue Feedback
+      Row({ space: 10 }) {
+        Column({ space: 6 }) {
+          Text(this.t('Steam 官方页面', 'Steam Store Page'))
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .width('100%')
+          Text(this.t('游玩此移植版前请务必先购买支持 Steam 官方正版！', 'Please purchase and support the official Steam version first!'))
+            .fontSize(11)
+            .fontColor('#8A96AB')
+            .width('100%')
+        }
+        .layoutWeight(1)
+        .padding(12)
+        .backgroundColor('#181E2B')
+        .border({ width: 1, color: '#263044', radius: 12 })
+        .onClick(() => {
+          this.openExternalUrl('https://store.steampowered.com/app/1030300/Hollow_Knight_Silksong/', 'Steam');
+        })
+
+        Column({ space: 6 }) {
+          Text(this.t('问题反馈 / Issues', 'Bug Report / Issues'))
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .width('100%')
+          Text(this.t('提交设备兼容问题时建议附带「系统日志」导出的 .log 文件', 'Attach exported .log from System Logs when reporting issues'))
+            .fontSize(11)
+            .fontColor('#8A96AB')
+            .width('100%')
+        }
+        .layoutWeight(1)
+        .padding(12)
+        .backgroundColor('#181E2B')
+        .border({ width: 1, color: '#263044', radius: 12 })
+        .onClick(() => {
+          this.openExternalUrl('https://github.com/rosabea666/hollow-knight-silksong-harmonyos/issues', 'Issues');
+        })
+      }
+      .width('100%')
+
+      // Upstream License & Disclaimer Card (Clean-Room)
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Text('!')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#11141B')
+            .textAlign(TextAlign.Center)
+            .width(20)
+            .height(20)
+            .backgroundColor('#6BC48D')
+            .borderRadius(10)
+          Text(this.t('上游版权与开源声明', 'Upstream License & Disclaimer'))
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+        }
+        .width('100%')
+
+        Text(this.t(
+          '本启动器基于 Clean-Room 开源方案构建，参考并致谢上游开源项目 jakobkhansen/SilksongAndroid（MIT License），依 MIT 许可保留其版权与许可声明。\n本项目为非官方社区开源工程，与 Team Cherry 及 Unity Technologies 均无隶属关系，亦不代表其立场；仓库源码不含任何版权游戏资产，仅供已购买正版用户个人学习与测试。',
+          'Built with a clean-room open-source architecture inspired by jakobkhansen/SilksongAndroid (MIT License).\nThis is an unofficial community open-source project not affiliated with Team Cherry or Unity Technologies. Source code contains no proprietary game assets and is intended for personal testing by owners of the official game.'
+        ))
+          .fontSize(12)
+          .fontColor('#AEB9CC')
+          .lineHeight(18)
+          .width('100%')
+
+        Row({ space: 8 }) {
+          Button(this.t('上游 SilksongAndroid', 'Upstream SilksongAndroid'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .height(34)
+            .layoutWeight(1)
+            .backgroundColor('#274736')
+            .fontColor('#B8F0D0')
+            .border({ width: 1, color: '#3B6E52', radius: 8 })
+            .onClick(() => {
+              this.openExternalUrl('https://github.com/jakobkhansen/SilksongAndroid', 'SilksongAndroid');
+            })
+
+          Button(this.t('Team Cherry 官网', 'Team Cherry'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .height(34)
+            .layoutWeight(1)
+            .backgroundColor('#242D3F')
+            .fontColor('#EAEFF8')
+            .border({ width: 1, color: '#384660', radius: 8 })
+            .onClick(() => {
+              this.openExternalUrl('https://teamcherry.com.au/', 'Team Cherry');
+            })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(14)
+      .backgroundColor('#181E2B')
+      .border({ width: 1, color: '#263044', radius: 12 })
+
+      // Tech Stack & Credits
+      Column({ space: 8 }) {
+        Text(this.t('核心组件与致谢', 'Core Components & Credits'))
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#E8C382')
+          .width('100%')
+
+        Row({ space: 8 }) {
+          Column({ space: 3 }) {
+            Text('SilksongAndroid & ModWeaver')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#EAEFF8')
+              .width('100%')
+            Text(this.t('Clean-Room 补丁思路与 BepInEx 5 静态织入工具链', 'Clean-room patches & BepInEx 5 static weaver'))
+              .fontSize(11)
+              .fontColor('#8A96AB')
+              .width('100%')
+          }
+          .layoutWeight(1)
+          .padding(10)
+          .backgroundColor('#131823')
+          .border({ width: 1, color: '#242D3F', radius: 8 })
+
+          Column({ space: 3 }) {
+            Text('HarmonyOS Route-B Bridge')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#EAEFF8')
+              .width('100%')
+            Text(this.t('Vulkan WSI · HGM LTPO · OHAudio · AVCodecKit · GameControllerKit', 'Vulkan WSI · HGM LTPO · OHAudio · AVCodecKit · GameControllerKit'))
+              .fontSize(11)
+              .fontColor('#8A96AB')
+              .width('100%')
+          }
+          .layoutWeight(1)
+          .padding(10)
+          .backgroundColor('#131823')
+          .border({ width: 1, color: '#242D3F', radius: 8 })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(14)
+      .backgroundColor('#181E2B')
+      .border({ width: 1, color: '#263044', radius: 12 })
+
+      if (this.aboutMessage.length > 0) {
+        Text(this.aboutMessage)
+          .fontSize(11)
+          .fontColor('#E8C382')
+          .width('100%')
+      }
+    }
+    .width('100%')
+  }
+
   build() {
     Stack() {
       if (!this.assetsReady) {
@@ -2465,86 +3453,159 @@ struct Index {
         // Floating F10 / (LB+RB+Start) Configuration, Save, Mod & Asset Overlay
         if (this.showOverlay) {
           Stack({ alignContent: Alignment.Center }) {
-            Scroll() {
-              Column({ space: 14 }) {
-                // Header
-                Row({ space: 8 }) {
-                  Column({ space: 3 }) {
-                    Text(this.t('空洞骑士：丝之歌 — 控制面板', 'Hollow Knight: Silksong — Overlay'))
-                      .fontSize(18)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor('#FFFFFF')
-                    Text(this.statusText)
-                      .fontSize(12)
-                      .fontColor('#9CA6B8')
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-
-                  Button(this.lang === 'zh' ? 'EN' : '中文')
-                    .fontSize(12)
-                    .height(32)
-                    .backgroundColor('#272E3E')
-                    .fontColor('#E8C382')
-                    .borderRadius(6)
-                    .onClick(() => {
-                      this.lang = this.lang === 'zh' ? 'en' : 'zh';
-                      this.persistConfig();
-                      this.refreshStatus();
-                    })
-
-                  Button(this.t('关闭 (Esc)', 'Close (Esc)'))
-                    .fontSize(12)
-                    .height(32)
-                    .backgroundColor('#353C4A')
+            Column({ space: 12 }) {
+              // Pinned Header (never shifts on tab switch)
+              Row({ space: 10 }) {
+                Column({ space: 5 }) {
+                  Text(this.t('空洞骑士：丝之歌 · 控制面板', 'Hollow Knight: Silksong · Control Panel'))
+                    .fontSize(18)
+                    .fontWeight(FontWeight.Bold)
                     .fontColor('#FFFFFF')
-                    .borderRadius(6)
-                    .onClick(() => {
-                      this.toggleOverlay();
-                    })
+                  Text(this.statusText)
+                    .fontSize(11)
+                    .fontColor('#A8B6CC')
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .backgroundColor('#1B2230')
+                    .border({ width: 1, color: '#293347', radius: 6 })
+                    .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                 }
-                .width('100%')
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
 
-                // Tab Bar
-                Row({ space: 6 }) {
-                  this.tabButton(0, this.t('显示与性能', 'Display'))
-                  this.tabButton(1, this.t('触控手柄', 'Touch'))
-                  this.tabButton(2, this.t('存档管理', 'Saves'))
-                  this.tabButton(3, this.t('模组管理', 'Mods'))
-                  this.tabButton(4, this.t('资源管理', 'Assets'))
-                }
-                .width('100%')
+                Button(this.lang === 'zh' ? 'EN' : '中文')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .height(34)
+                  .padding({ left: 12, right: 12 })
+                  .backgroundColor('#232B3C')
+                  .fontColor('#E8C382')
+                  .border({ width: 1, color: '#344059', radius: 8 })
+                  .onClick(() => {
+                    this.lang = this.lang === 'zh' ? 'en' : 'zh';
+                    this.persistConfig();
+                    this.refreshStatus();
+                  })
 
-                Divider().color('#2B3240')
-
-                // Active Tab Content
-                if (this.activeTab === 0) {
-                  this.displayPerfTab()
-                } else if (this.activeTab === 1) {
-                  this.touchControlsTab()
-                } else if (this.activeTab === 2) {
-                  this.savesTab()
-                } else if (this.activeTab === 3) {
-                  this.modsTab()
-                } else {
-                  this.assetsTab()
-                }
-
-                Divider().color('#272E3C')
-
-                Text(this.t(
-                  '快捷键：F10 / LB+RB+Start / 三指轻点 呼出菜单  |  F11 / Alt+Enter 切换全屏  |  Esc 关闭',
-                  'Shortcuts: F10 / LB+RB+Start / 3-Finger Tap = Menu  |  F11 / Alt+Enter = Fullscreen  |  Esc = Close'
-                ))
-                  .fontSize(11)
-                  .fontColor('#7D8799')
+                Button(this.t('关闭 (Esc)', 'Close (Esc)'))
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .height(34)
+                  .padding({ left: 12, right: 12 })
+                  .backgroundColor('#2E3647')
+                  .fontColor('#FFFFFF')
+                  .border({ width: 1, color: '#414C63', radius: 8 })
+                  .onClick(() => {
+                    this.toggleOverlay();
+                  })
               }
-              .padding(22)
+              .width('100%')
+
+              // Pinned Segmented Tab Bar (locked Y position across all 7 tabs)
+              Scroll() {
+                Row({ space: 4 }) {
+                  OverlayTabPill({
+                    tabTitle: this.t('显示与性能', 'Display'),
+                    tabActive: this.activeTab === 0,
+                    onSelect: () => {
+                      this.switchOverlayTab(0);
+                    }
+                  })
+                  OverlayTabPill({
+                    tabTitle: this.t('触控手柄', 'Touch'),
+                    tabActive: this.activeTab === 1,
+                    onSelect: () => {
+                      this.switchOverlayTab(1);
+                    }
+                  })
+                  OverlayTabPill({
+                    tabTitle: this.t('存档', 'Saves'),
+                    tabActive: this.activeTab === 2,
+                    onSelect: () => {
+                      this.switchOverlayTab(2);
+                    }
+                  })
+                  OverlayTabPill({
+                    tabTitle: this.t('模组', 'Mods'),
+                    tabActive: this.activeTab === 3,
+                    onSelect: () => {
+                      this.switchOverlayTab(3);
+                    }
+                  })
+                  OverlayTabPill({
+                    tabTitle: this.t('资源', 'Assets'),
+                    tabActive: this.activeTab === 4,
+                    onSelect: () => {
+                      this.switchOverlayTab(4);
+                    }
+                  })
+                  OverlayTabPill({
+                    tabTitle: this.t('系统日志', 'Logs'),
+                    tabActive: this.activeTab === 5,
+                    onSelect: () => {
+                      this.switchOverlayTab(5);
+                    }
+                  })
+                  OverlayTabPill({
+                    tabTitle: this.t('关于', 'About'),
+                    tabActive: this.activeTab === 6,
+                    onSelect: () => {
+                      this.switchOverlayTab(6);
+                    }
+                  })
+                }
+              }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+              .width('100%')
+              .padding(4)
+              .backgroundColor('#161B26')
+              .border({ width: 1, color: '#262F42', radius: 12 })
+
+              // Independently scrollable tab content viewport (fills fixed modal height)
+              Scroll(this.overlayContentScroller) {
+                Column() {
+                  if (this.activeTab === 0) {
+                    this.displayPerfTab()
+                  } else if (this.activeTab === 1) {
+                    this.touchControlsTab()
+                  } else if (this.activeTab === 2) {
+                    this.savesTab()
+                  } else if (this.activeTab === 3) {
+                    this.modsTab()
+                  } else if (this.activeTab === 4) {
+                    this.assetsTab()
+                  } else if (this.activeTab === 5) {
+                    this.systemLogTab()
+                  } else {
+                    this.aboutTab()
+                  }
+                }
+                .width('100%')
+                .padding({ right: 2 })
+              }
+              .layoutWeight(1)
+              .width('100%')
+              .align(Alignment.TopStart)
+              .scrollBar(BarState.Auto)
+
+              // Pinned Footer
+              Text(this.t(
+                '快捷键：F10 / LB+RB+Start / 三指轻点 呼出面板  ·  F11 / Alt+Enter 全屏  ·  Esc 关闭',
+                'Shortcuts: F10 / LB+RB+Start / 3-Finger Tap = Menu  ·  F11 / Alt+Enter = Fullscreen  ·  Esc = Close'
+              ))
+                .fontSize(11)
+                .fontColor('#7D899E')
+                .width('100%')
+                .textAlign(TextAlign.Center)
             }
+            .padding(20)
             .width('92%')
-            .constraintSize({ maxWidth: 620, maxHeight: '90%' })
-            .backgroundColor('#EE141821')
-            .border({ width: 1, color: '#384152', radius: 12 })
+            .height('86%')
+            .constraintSize({ maxWidth: 680, maxHeight: 620 })
+            .backgroundColor('#F5121620')
+            .border({ width: 1, color: '#313B4F', radius: 16 })
+            .shadow({ radius: 28, color: '#88000000', offsetX: 0, offsetY: 10 })
             .onClick(() => {
               // Absorb panel background clicks.
             })

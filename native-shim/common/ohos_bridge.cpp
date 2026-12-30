@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <mutex>
 #include <string>
 
@@ -25,6 +26,12 @@ extern "C" void ohos_init_log_redirect(void);
 extern "C" void ohand_set_window_size(int32_t w, int32_t h, int is_resize);
 extern "C" void ohand_reset_buffer_geometry(void* window, int32_t w, int32_t h);
 extern "C" void ohand_register_cursor_cb(void (*fn)(int));
+extern "C" void ohand_register_video_settings_cb(void (*fn)(int32_t, int32_t, int32_t));
+extern "C" void ohand_set_desired_vsync(int32_t vsync);
+extern "C" void ohand_set_display_refresh_rate(int32_t hz);
+extern "C" void ohand_log_append(int32_t level, const char* tag, const char* msg);
+extern "C" int32_t ohand_log_copy(int32_t min_level, char* out_buf, int32_t out_cap);
+extern "C" void ohand_log_clear(void);
 
 static std::atomic<int32_t> g_last_xc_w{0};
 static std::atomic<int32_t> g_last_xc_h{0};
@@ -43,10 +50,13 @@ static std::mutex g_tsfn_mu;
 static napi_threadsafe_function g_overlay_tsfn = nullptr;
 static napi_threadsafe_function g_quit_tsfn = nullptr;
 static napi_threadsafe_function g_phys_pad_tsfn = nullptr;
+static napi_threadsafe_function g_video_tsfn = nullptr;
 static std::atomic<bool> g_overlay_open{false};
 static std::atomic<float> g_last_mouse_x{0.0f};
 static std::atomic<float> g_last_mouse_y{0.0f};
+static std::atomic<int32_t> g_display_max_hz{120};
 static std::atomic<int32_t> g_fps_cap{120};
+static std::atomic<int32_t> g_vsync_enabled{0};
 static std::atomic<bool> g_pointer_visible{true};
 static std::atomic<bool> g_requested_pointer_visible{true};
 static std::atomic<bool> g_window_focused{true};
@@ -138,12 +148,79 @@ static void query_surface_size(OH_NativeXComponent* comp, void* window, int32_t*
     *out_h = nh;
 }
 
+struct VideoSettingsEvent {
+    int32_t fps;
+    int32_t vsync;
+    int32_t res_scale;
+};
+
+static void CallJsVideoSettings(napi_env env, napi_value js_cb, void* context, void* data) {
+    (void)context;
+    auto* ev = reinterpret_cast<VideoSettingsEvent*>(data);
+    if (!ev) return;
+    if (env != nullptr && js_cb != nullptr) {
+        napi_value undef = nullptr;
+        napi_get_undefined(env, &undef);
+        napi_value argv[3];
+        napi_create_int32(env, ev->fps, &argv[0]);
+        napi_create_int32(env, ev->vsync, &argv[1]);
+        napi_create_int32(env, ev->res_scale, &argv[2]);
+        napi_value res = nullptr;
+        napi_call_function(env, undef, js_cb, 3, argv, &res);
+    }
+    delete ev;
+}
+
+static int32_t apply_xcomponent_fps_range(OH_NativeXComponent* xc, int32_t fps) {
+    if (xc == nullptr) return 0;
+    int32_t max_hz = g_display_max_hz.load();
+    if (max_hz < 30 || max_hz > 240) max_hz = 120;
+    OH_NativeXComponent_ExpectedRateRange range{};
+    if (fps <= 0) {
+        // Uncapped / VSync-driven: let the panel run up to its native maximum refresh rate.
+        int32_t min_hz = (max_hz >= 60) ? 60 : max_hz;
+        range = OH_NativeXComponent_ExpectedRateRange{min_hz, max_hz, max_hz};
+    } else {
+        int32_t target = (fps > max_hz) ? max_hz : fps;
+        if (target < 30) target = 30;
+        // Lock min=max=expected=target so LTPO panels (e.g. Pura X Max) never drop
+        // down to half refresh rate (e.g. 60Hz -> 30Hz) under Huawei HGM.
+        range = OH_NativeXComponent_ExpectedRateRange{target, target, target};
+    }
+    int32_t rc = OH_NativeXComponent_SetExpectedFrameRateRange(xc, &range);
+    BLOGI("SetExpectedFrameRateRange(min=%{public}d, max=%{public}d, expected=%{public}d, maxHz=%{public}d) -> %{public}d",
+          range.min, range.max, range.expected, max_hz, rc);
+    {
+        char lbuf[160];
+        snprintf(lbuf, sizeof(lbuf), "HGM ExpectedRateRange min=%d max=%d expected=%d (maxHz=%d) rc=%d",
+                 range.min, range.max, range.expected, max_hz, rc);
+        ohand_log_append(1, "OHOSBridge", lbuf);
+    }
+    return rc;
+}
+
+static void on_ohand_video_settings(int32_t fps, int32_t vsync, int32_t res_scale) {
+    int32_t eff_fps = (vsync != 0) ? -1 : fps;
+    g_fps_cap.store(eff_fps);
+    g_vsync_enabled.store(vsync ? 1 : 0);
+    unity_host::set_fps_cap(eff_fps);
+    apply_xcomponent_fps_range(g_native_xc, eff_fps);
+    std::lock_guard<std::mutex> lk(g_tsfn_mu);
+    if (g_video_tsfn != nullptr) {
+        auto* ev = new VideoSettingsEvent{eff_fps, vsync ? 1 : 0, res_scale};
+        if (napi_call_threadsafe_function(g_video_tsfn, ev, napi_tsfn_nonblocking) != napi_ok) {
+            delete ev;
+        }
+    }
+}
+
 static void OnSurfaceCreatedCB(OH_NativeXComponent* component, void* window) {
     int32_t w = 0, h = 0;
     query_surface_size(component, window, &w, &h);
     g_last_xc_w.store(w);
     g_last_xc_h.store(h);
     ohand_set_window_size(w, h, 0);
+    apply_xcomponent_fps_range(component, g_fps_cap.load());
     BLOGI("OnSurfaceCreated win=%{public}p size=%{public}dx%{public}d", window, w, h);
     unity_host::on_surface_created(window, w, h);
 }
@@ -391,20 +468,74 @@ static napi_value SetPointerVisible(napi_env env, napi_callback_info info) {
     return undef;
 }
 
+static napi_value SetDisplayRefreshRate(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    int32_t hz = 120;
+    if (argc >= 1) napi_get_value_int32(env, args[0], &hz);
+    if (hz < 30 || hz > 240) hz = 120;
+    g_display_max_hz.store(hz);
+    ohand_set_display_refresh_rate(hz);
+    unity_host::set_display_refresh_rate(static_cast<float>(hz));
+    apply_xcomponent_fps_range(g_native_xc, g_fps_cap.load());
+    BLOGI("SetDisplayRefreshRate -> %{public}d Hz", hz);
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
 static napi_value SetFpsCap(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value args[1];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     int32_t fps = 120;
     if (argc >= 1) napi_get_value_int32(env, args[0], &fps);
-    if (fps != 60 && fps != 120) fps = (fps < 90) ? 60 : 120;
+    if (fps <= 0) {
+        fps = -1;
+    } else if (fps < 30) {
+        fps = 30;
+    } else if (fps > 240) {
+        fps = 240;
+    }
     g_fps_cap.store(fps);
     unity_host::set_fps_cap(fps);
-    if (g_native_xc != nullptr) {
-        int32_t min_fps = (fps >= 120) ? 60 : 30;
-        OH_NativeXComponent_ExpectedRateRange range{min_fps, 120, fps};
-        int32_t rc = OH_NativeXComponent_SetExpectedFrameRateRange(g_native_xc, &range);
-        BLOGI("SetExpectedFrameRateRange(min=%{public}d, expected=%{public}d) -> %{public}d", min_fps, fps, rc);
+    apply_xcomponent_fps_range(g_native_xc, fps);
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value SetVsyncEnabled(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    bool enabled = false;
+    if (argc >= 1) napi_get_value_bool(env, args[0], &enabled);
+    g_vsync_enabled.store(enabled ? 1 : 0);
+    ohand_set_desired_vsync(enabled ? 1 : 0);
+    BLOGI("SetVsyncEnabled -> %{public}d", enabled ? 1 : 0);
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value RegisterVideoSettingsCallback(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc >= 1) {
+        napi_value res_name = nullptr;
+        napi_create_string_utf8(env, "VideoSettingsSync", NAPI_AUTO_LENGTH, &res_name);
+        std::lock_guard<std::mutex> lk(g_tsfn_mu);
+        if (g_video_tsfn != nullptr) {
+            napi_release_threadsafe_function(g_video_tsfn, napi_tsfn_abort);
+            g_video_tsfn = nullptr;
+        }
+        napi_create_threadsafe_function(env, args[0], nullptr, res_name, 0, 1,
+                                        nullptr, nullptr, nullptr, CallJsVideoSettings,
+                                        &g_video_tsfn);
+        BLOGI("Registered bidirectional video settings sync callback");
     }
     napi_value undef;
     napi_get_undefined(env, &undef);
@@ -593,12 +724,51 @@ static napi_value GetStatusJson(napi_env env, napi_callback_info info) {
     return out;
 }
 
+static napi_value GetRecentLogs(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    int32_t min_level = 0;
+    if (argc >= 1) napi_get_value_int32(env, args[0], &min_level);
+    std::string buf(65536, '\0');
+    int32_t n = ohand_log_copy(min_level, buf.data(), static_cast<int32_t>(buf.size()));
+    if (n < 0) n = 0;
+    napi_value out;
+    napi_create_string_utf8(env, buf.data(), static_cast<size_t>(n), &out);
+    return out;
+}
+
+static napi_value ClearLogs(napi_env env, napi_callback_info info) {
+    (void)info;
+    ohand_log_clear();
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value AppendUiLog(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    int32_t level = 1;
+    std::string msg;
+    if (argc >= 1) napi_get_value_int32(env, args[0], &level);
+    if (argc >= 2) msg = read_napi_string(env, args[1]);
+    if (!msg.empty()) {
+        ohand_log_append(level, "SilksongUI", msg.c_str());
+    }
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
 EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports) {
     ohos_init_log_redirect();
     unity_host::set_cursor_visible_cb(apply_pointer_visible);
     unity_host::set_quit_cb(OnUnityQuitRequested);
     ohand_register_cursor_cb(on_ohand_cursor_visible);
+    ohand_register_video_settings_cb(on_ohand_video_settings);
 
     ohos_gamepad::HostCallbacks gp_cbs;
     gp_cbs.on_key = unity_host::on_gamepad_key;
@@ -620,7 +790,10 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"setOverlayOpen", nullptr, SetOverlayOpen, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setWindowFocused", nullptr, SetWindowFocused, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setPointerVisible", nullptr, SetPointerVisible, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setDisplayRefreshRate", nullptr, SetDisplayRefreshRate, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setFpsCap", nullptr, SetFpsCap, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setVsyncEnabled", nullptr, SetVsyncEnabled, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"registerVideoSettingsCallback", nullptr, RegisterVideoSettingsCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setVirtualGamepadEnabled", nullptr, SetVirtualGamepadEnabled, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setVirtualGamepadButton", nullptr, SetVirtualGamepadButton, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setVirtualGamepadStick", nullptr, SetVirtualGamepadStick, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -632,6 +805,9 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"registerQuitCallback", nullptr, RegisterQuitCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getStatusSummary", nullptr, GetStatusSummary, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getStatusJson", nullptr, GetStatusJson, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"getRecentLogs", nullptr, GetRecentLogs, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"clearLogs", nullptr, ClearLogs, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"appendUiLog", nullptr, AppendUiLog, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
 
@@ -650,8 +826,7 @@ static napi_value Init(napi_env env, napi_value exports) {
                                                              ARKUI_UIINPUTEVENT_TYPE_AXIS);
             OH_NativeXComponent_SetNeedSoftKeyboard(nativeXComponent, false);
             int32_t init_fps = g_fps_cap.load();
-            OH_NativeXComponent_ExpectedRateRange range{(init_fps >= 120) ? 60 : 30, 120, init_fps};
-            int32_t rc_range = OH_NativeXComponent_SetExpectedFrameRateRange(nativeXComponent, &range);
+            int32_t rc_range = apply_xcomponent_fps_range(nativeXComponent, init_fps);
             int32_t rc_frame = OH_NativeXComponent_RegisterOnFrameCallback(nativeXComponent, OnXComponentFrameCB);
             BLOGI("Registered XComponent touch/mouse/focus/axis + IME suppression + HGM(range=%{public}d, frameCb=%{public}d)",
                   rc_range, rc_frame);

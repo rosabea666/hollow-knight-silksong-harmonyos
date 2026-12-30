@@ -14,10 +14,15 @@ public class HarmonyOverlaySync : MonoBehaviour
     DateTime _lastSaveTokenUtc = DateTime.MinValue;
     bool _saveTokenInitialized;
     float _nextPollTime;
+    float _nextGameVideoPollTime;
     int _resScale = 100;
     int _fpsCap = 120;
+    int _vsync = 0;
     bool _wideAspect = true;
     bool _perfHud = false;
+    bool _gsObserved = false;
+    int _lastGsFps = 120;
+    int _lastGsVsync = 0;
     int _lastWinLong;
     int _lastWinShort;
     bool _hasLastCursor;
@@ -25,6 +30,25 @@ public class HarmonyOverlaySync : MonoBehaviour
 
     [System.Runtime.InteropServices.DllImport("ohand")]
     static extern void ohand_set_cursor_visible(int visible);
+
+    [System.Runtime.InteropServices.DllImport("ohand")]
+    static extern void ohand_set_video_settings(int fps, int vsync, int resScale);
+
+    public static void NotifyInGameResolutionScale(int pct)
+    {
+        if (_instance == null) return;
+        int clamped = Mathf.Clamp(pct, 25, 100);
+        if (_instance._resScale == clamped) return;
+        _instance._resScale = clamped;
+        try
+        {
+            ohand_set_video_settings(_instance._fpsCap, _instance._vsync, clamped);
+            Debug.Log($"[HarmonyOverlaySync] In-game resolution synced to overlay: {clamped}%");
+        }
+        catch (Exception)
+        {
+        }
+    }
 
     int _frames;
     float _elapsed;
@@ -89,10 +113,76 @@ public class HarmonyOverlaySync : MonoBehaviour
             }
         }
 
+        if (Time.unscaledTime >= _nextGameVideoPollTime)
+        {
+            _nextGameVideoPollTime = Time.unscaledTime + 0.25f;
+            PollInGameVideoSettings();
+        }
+
+        // Guard against Android libunity.so's default targetFrameRate == -1 -> 30 FPS trap
+        // whenever the game re-applies VSync=On / FrameCap=Off across scene loads.
+        if (Application.targetFrameRate <= 0)
+        {
+            Application.targetFrameRate = ResolutionConfigurator.EffectiveTargetFrameRate(_fpsCap, _vsync);
+        }
+
         if (Time.unscaledTime < _nextPollTime) return;
         _nextPollTime = Time.unscaledTime + 0.5f;
         PollAndApply(force: false);
         PollSaveReloadToken();
+    }
+
+    void PollInGameVideoSettings()
+    {
+        try
+        {
+            var gm = GameManager.instance;
+            if (gm == null || gm.gameSettings == null) return;
+            var gs = gm.gameSettings;
+            int gsFps = (gs.targetFrameRate <= 0) ? -1 : Mathf.Clamp(gs.targetFrameRate, 30, 240);
+            int gsVsync = (gs.vSync != 0) ? 1 : 0;
+
+            if (!_gsObserved)
+            {
+                _gsObserved = true;
+                _lastGsFps = gsFps;
+                _lastGsVsync = gsVsync;
+                // Ensure HarmonyOS HGM & LTPO headroom match the game's loaded settings.
+                ApplyGameChoiceToRuntimeAndOhos(gsFps, gsVsync, notifyOverlay: false);
+                return;
+            }
+
+            if (gsFps != _lastGsFps || gsVsync != _lastGsVsync)
+            {
+                _lastGsFps = gsFps;
+                _lastGsVsync = gsVsync;
+                ApplyGameChoiceToRuntimeAndOhos(gsFps, gsVsync, notifyOverlay: true);
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[HarmonyOverlaySync] PollInGameVideoSettings error: " + e.Message);
+        }
+    }
+
+    void ApplyGameChoiceToRuntimeAndOhos(int logicalFps, int vsync, bool notifyOverlay)
+    {
+        _fpsCap = logicalFps;
+        _vsync = vsync;
+        int effective = ResolutionConfigurator.EffectiveTargetFrameRate(logicalFps, vsync);
+        if (QualitySettings.vSyncCount != vsync) QualitySettings.vSyncCount = vsync;
+        if (Application.targetFrameRate != effective) Application.targetFrameRate = effective;
+        try
+        {
+            if (notifyOverlay)
+            {
+                ohand_set_video_settings(logicalFps, vsync, _resScale);
+                Debug.Log($"[HarmonyOverlaySync] In-game video -> OHOS HGM/Overlay: fps={logicalFps} vsync={vsync} (targetFrameRate={effective})");
+            }
+        }
+        catch (Exception)
+        {
+        }
     }
 
     void PollSaveReloadToken()
@@ -173,13 +263,20 @@ public class HarmonyOverlaySync : MonoBehaviour
 
             int newScale = SilksongPatches.Settings.GetInt("res_scale", 100);
             int newFps = SilksongPatches.Settings.GetInt("fps", 120);
+            int newVsync = SilksongPatches.Settings.GetInt("vsync", 0) != 0 ? 1 : 0;
             bool newWide = SilksongPatches.Settings.GetBool("wide_aspect", true);
             bool newHud = SilksongPatches.Settings.GetBool("perf_overlay", false);
 
-            if (force || newFps != _fpsCap)
+            int normFps = (newFps <= 0) ? -1 : Mathf.Clamp(newFps, 30, 240);
+            if (normFps > 0) newVsync = 0;
+
+            if (force || normFps != _fpsCap || newVsync != _vsync)
             {
-                _fpsCap = (newFps < 90) ? 60 : 120;
-                ResolutionConfigurator.SetLiveFrameCap(_fpsCap);
+                _fpsCap = normFps;
+                _vsync = newVsync;
+                _lastGsFps = normFps;
+                _lastGsVsync = newVsync;
+                ResolutionConfigurator.SetLiveVideoSettings(_fpsCap, _vsync);
             }
             if (force || newWide != _wideAspect)
             {
@@ -213,8 +310,10 @@ public class HarmonyOverlaySync : MonoBehaviour
         }
 
         int padCount = Gamepad.all.Count;
-        string txt = string.Format("{0:0.0} FPS ({1:0.0} ms) | {2}x{3} ({4}%) | {5}Hz | Pads:{6}",
-            _fpsDisplay, _frameMsDisplay, Screen.width, Screen.height, _resScale, _fpsCap, padCount);
+        string fpsLabel = (_fpsCap <= 0) ? "Max" : (_fpsCap + "Hz");
+        string vsyncLabel = (_vsync != 0) ? " VSync" : "";
+        string txt = string.Format("{0:0.0} FPS ({1:0.0} ms) | {2}x{3} ({4}%) | {5}{6} | Pads:{7}",
+            _fpsDisplay, _frameMsDisplay, Screen.width, Screen.height, _resScale, fpsLabel, vsyncLabel, padCount);
 
         float w = _hudStyle.fontSize * 28f;
         float h = _hudStyle.fontSize * 1.8f;

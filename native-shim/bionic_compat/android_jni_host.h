@@ -18,6 +18,7 @@ void on_gamepad_axis(int32_t dev_id, float x, float y, float z, float rz,
 void on_gamepad_device_changed(int32_t dev_id, bool added);
 void on_window_focus(bool focused);
 void set_overlay_open(bool open);
+void set_display_refresh_rate(float hz);
 void set_fps_cap(int32_t fps);
 void set_cursor_visible_cb(void (*cb)(bool visible));
 void set_quit_cb(void (*cb)());

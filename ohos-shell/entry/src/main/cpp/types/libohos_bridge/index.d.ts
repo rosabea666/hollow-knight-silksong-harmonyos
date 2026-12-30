@@ -7,7 +7,10 @@ export const onTouchEvent: (action: number, pointerId: number, x: number, y: num
 export const setOverlayOpen: (open: boolean) => void;
 export const setWindowFocused: (focused: boolean) => void;
 export const setPointerVisible: (visible: boolean) => void;
+export const setDisplayRefreshRate: (hz: number) => void;
 export const setFpsCap: (fps: number) => void;
+export const setVsyncEnabled: (enabled: boolean) => void;
+export const registerVideoSettingsCallback: (cb: (fps: number, vsync: number, resScale: number) => void) => void;
 export const setVirtualGamepadEnabled: (enabled: boolean) => void;
 export const setVirtualGamepadButton: (androidKeyCode: number, down: boolean) => void;
 export const setVirtualGamepadStick: (stickId: number, x: number, y: number) => void;
@@ -19,3 +22,6 @@ export const registerOverlayToggleCallback: (cb: () => void) => void;
 export const registerQuitCallback: (cb: () => void) => void;
 export const getStatusSummary: () => string;
 export const getStatusJson: () => string;
+export const getRecentLogs: (minLevel?: number) => string;
+export const clearLogs: () => void;
+export const appendUiLog: (level: number, msg: string) => void;

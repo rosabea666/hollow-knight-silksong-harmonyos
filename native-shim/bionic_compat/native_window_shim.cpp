@@ -15,8 +15,11 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <deque>
 #include <dlfcn.h>
 #include <mutex>
 #include <string>
@@ -40,6 +43,62 @@
 #define SHIM_LOG_DOMAIN 0xD001100
 #define WLOGI(fmt, ...) OH_LOG_Print(LOG_APP, LOG_INFO, SHIM_LOG_DOMAIN, "VulkanWSI", fmt, ##__VA_ARGS__)
 #define WLOGE(fmt, ...) OH_LOG_Print(LOG_APP, LOG_ERROR, SHIM_LOG_DOMAIN, "VulkanWSI", fmt, ##__VA_ARGS__)
+
+struct ShimLogEntry {
+    int32_t level;
+    std::string line;
+};
+
+static std::mutex g_log_ring_mu;
+static std::deque<ShimLogEntry> g_log_ring;
+static constexpr size_t kMaxLogRingEntries = 400;
+
+SHIM_EXPORT void ohand_log_append(int32_t level, const char* tag, const char* msg) {
+    if (!msg || !msg[0]) return;
+    struct timespec ts{};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm tm_buf{};
+    localtime_r(&ts.tv_sec, &tm_buf);
+    int ms = static_cast<int>(ts.tv_nsec / 1000000L);
+    const char* lv = (level >= 3) ? "E" : ((level == 2) ? "W" : "I");
+    const char* safe_tag = (tag && tag[0]) ? tag : "Native";
+    char header[96];
+    snprintf(header, sizeof(header), "%02d:%02d:%02d.%03d [%s/%s] ",
+             tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec, ms, lv, safe_tag);
+    std::string full(header);
+    full.append(msg);
+    while (!full.empty() && (full.back() == '\n' || full.back() == '\r')) {
+        full.pop_back();
+    }
+    std::lock_guard<std::mutex> lk(g_log_ring_mu);
+    g_log_ring.push_back({level, std::move(full)});
+    if (g_log_ring.size() > kMaxLogRingEntries) {
+        g_log_ring.pop_front();
+    }
+}
+
+SHIM_EXPORT int32_t ohand_log_copy(int32_t min_level, char* out_buf, int32_t out_cap) {
+    if (!out_buf || out_cap <= 0) return 0;
+    std::string joined;
+    {
+        std::lock_guard<std::mutex> lk(g_log_ring_mu);
+        joined.reserve(g_log_ring.size() * 96);
+        for (const auto& entry : g_log_ring) {
+            if (entry.level < min_level) continue;
+            if (!joined.empty()) joined.push_back('\n');
+            joined.append(entry.line);
+        }
+    }
+    size_t n = std::min(joined.size(), static_cast<size_t>(out_cap - 1));
+    if (n > 0) memcpy(out_buf, joined.data(), n);
+    out_buf[n] = '\0';
+    return static_cast<int32_t>(n);
+}
+
+SHIM_EXPORT void ohand_log_clear(void) {
+    std::lock_guard<std::mutex> lk(g_log_ring_mu);
+    g_log_ring.clear();
+}
 
 /* --------------------------------------------------------------------------
  * 0. Surface jobject -> OHNativeWindow* unwrapping hook (set by android_jni_host)
@@ -97,12 +156,42 @@ SHIM_EXPORT void ohand_get_buffer_size(int32_t* w, int32_t* h) {
 typedef void (*cursor_vis_fn)(int visible);
 static cursor_vis_fn g_cursor_cb = nullptr;
 
+typedef void (*video_settings_fn)(int32_t fps, int32_t vsync, int32_t res_scale);
+static video_settings_fn g_video_settings_cb = nullptr;
+static std::atomic<int32_t> g_desired_vsync{0};
+static std::atomic<int32_t> g_ohand_display_hz{120};
+
 SHIM_EXPORT void ohand_register_cursor_cb(cursor_vis_fn fn) {
     g_cursor_cb = fn;
 }
 
 SHIM_EXPORT void ohand_set_cursor_visible(int visible) {
     if (g_cursor_cb) g_cursor_cb(visible);
+}
+
+SHIM_EXPORT void ohand_register_video_settings_cb(video_settings_fn fn) {
+    g_video_settings_cb = fn;
+}
+
+SHIM_EXPORT void ohand_set_desired_vsync(int32_t vsync) {
+    g_desired_vsync.store(vsync ? 1 : 0);
+}
+
+SHIM_EXPORT void ohand_set_display_refresh_rate(int32_t hz) {
+    if (hz >= 30 && hz <= 240) {
+        g_ohand_display_hz.store(hz);
+    }
+}
+
+SHIM_EXPORT int32_t ohand_get_display_refresh_rate(void) {
+    return g_ohand_display_hz.load();
+}
+
+SHIM_EXPORT void ohand_set_video_settings(int32_t fps, int32_t vsync, int32_t res_scale) {
+    g_desired_vsync.store(vsync ? 1 : 0);
+    if (g_video_settings_cb) {
+        g_video_settings_cb(fps, vsync ? 1 : 0, res_scale);
+    }
 }
 
 static bool is_actively_resizing(int64_t window_ns = 120000000LL) {
@@ -277,6 +366,7 @@ static std::mutex g_vk_dev_mu;
 static VkInstance g_vk_last_instance = VK_NULL_HANDLE;
 static VkPhysicalDevice g_vk_last_phys_dev = VK_NULL_HANDLE;
 static PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR g_real_get_surf_caps = nullptr;
+static PFN_vkGetPhysicalDeviceSurfacePresentModesKHR g_real_get_surf_present_modes = nullptr;
 static PFN_vkCreateSwapchainKHR g_real_create_swapchain = nullptr;
 static PFN_vkAcquireNextImageKHR g_real_acquire_next = nullptr;
 static PFN_vkQueuePresentKHR g_real_queue_present = nullptr;
@@ -341,6 +431,13 @@ static VkResult VKAPI_CALL shim_vkCreateSwapchainKHR(
             auto gdpa = get_real_vk_gdpa();
             if (gdpa) g_real_create_swapchain = reinterpret_cast<PFN_vkCreateSwapchainKHR>(gdpa(device, "vkCreateSwapchainKHR"));
         }
+        if (!g_real_get_surf_present_modes && g_vk_last_instance != VK_NULL_HANDLE) {
+            auto gipa = get_real_vk_gipa();
+            if (gipa) {
+                g_real_get_surf_present_modes = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(
+                    gipa(g_vk_last_instance, "vkGetPhysicalDeviceSurfacePresentModesKHR"));
+            }
+        }
         real_fn = g_real_create_swapchain;
         real_caps_fn = g_real_get_surf_caps;
         phys = g_vk_last_phys_dev;
@@ -353,6 +450,36 @@ static VkResult VKAPI_CALL shim_vkCreateSwapchainKHR(
     VkSwapchainCreateInfoKHR ci = *pCreateInfo;
     uint32_t req_w = ci.imageExtent.width;
     uint32_t req_h = ci.imageExtent.height;
+
+    // Apply VSync preference to Vulkan presentMode when supported by HarmonyOS surface.
+    if (g_real_get_surf_present_modes && phys != VK_NULL_HANDLE && ci.surface != VK_NULL_HANDLE) {
+        uint32_t pm_count = 0;
+        if (g_real_get_surf_present_modes(phys, ci.surface, &pm_count, nullptr) == VK_SUCCESS && pm_count > 0) {
+            std::vector<VkPresentModeKHR> modes(pm_count);
+            if (g_real_get_surf_present_modes(phys, ci.surface, &pm_count, modes.data()) == VK_SUCCESS) {
+                auto has_mode = [&](VkPresentModeKHR m) {
+                    for (VkPresentModeKHR avail : modes) {
+                        if (avail == m) return true;
+                    }
+                    return false;
+                };
+                int32_t vsync = g_desired_vsync.load();
+                if (vsync != 0) {
+                    if (has_mode(VK_PRESENT_MODE_FIFO_KHR)) {
+                        ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+                    }
+                } else {
+                    if (has_mode(VK_PRESENT_MODE_MAILBOX_KHR)) {
+                        ci.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+                    } else if (has_mode(VK_PRESENT_MODE_IMMEDIATE_KHR)) {
+                        ci.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+                    } else if (has_mode(VK_PRESENT_MODE_FIFO_KHR)) {
+                        ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+                    }
+                }
+            }
+        }
+    }
 
     // Synchronize imageExtent with the live OHOS surface capabilities so vkAcquireNextImageKHR
     // does not immediately fail with VK_ERROR_OUT_OF_DATE_KHR during/after 2in1 window resize!
@@ -374,6 +501,15 @@ static VkResult VKAPI_CALL shim_vkCreateSwapchainKHR(
     WLOGI("vkCreateSwapchainKHR(req=%{public}ux%{public}u -> actual=%{public}ux%{public}u, old=%{public}p, minImg=%{public}u) -> %{public}d (sc=%{public}p)",
           req_w, req_h, ci.imageExtent.width, ci.imageExtent.height, (void*)ci.oldSwapchain,
           ci.minImageCount, (int)r, pSwapchain ? (void*)(*pSwapchain) : nullptr);
+    {
+        char lbuf[256];
+        const char* pm_str = (ci.presentMode == VK_PRESENT_MODE_FIFO_KHR) ? "FIFO"
+            : (ci.presentMode == VK_PRESENT_MODE_MAILBOX_KHR) ? "MAILBOX"
+            : (ci.presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR) ? "IMMEDIATE" : "OTHER";
+        snprintf(lbuf, sizeof(lbuf), "vkCreateSwapchainKHR %ux%u presentMode=%s vsync=%d rc=%d",
+                 ci.imageExtent.width, ci.imageExtent.height, pm_str, g_desired_vsync.load(), (int)r);
+        ohand_log_append((r == VK_SUCCESS) ? 1 : 3, "VulkanWSI", lbuf);
+    }
     return r;
 }
 

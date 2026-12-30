@@ -5,9 +5,12 @@
 
 #include <hilog/log.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+
+extern void ohand_log_append(int32_t level, const char* tag, const char* msg);
 
 #define LOG_REDIRECT_DOMAIN 0xD001100
 
@@ -26,6 +29,7 @@ static void* log_reader_thread(void* arg) {
             if (nl) *nl = '\0';
             if (line[0] != '\0') {
                 OH_LOG_Print(LOG_APP, LOG_INFO, LOG_REDIRECT_DOMAIN, "UnityStdout", "%{public}s", line);
+                ohand_log_append(1, "UnityStdout", line);
             }
             line = nl ? (nl + 1) : NULL;
         }

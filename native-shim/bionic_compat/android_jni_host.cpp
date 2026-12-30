@@ -123,6 +123,8 @@ static FakeObject* g_act_mgr_obj = nullptr;
 static FakeObject* g_locale_obj = nullptr;
 static FakeObject* g_surface_obj = nullptr;
 static FakeObject* g_choreographer_obj = nullptr;
+static std::atomic<float> g_display_refresh_hz{120.0f};
+static std::atomic<int32_t> g_fps_cap_target{-1};
 static FakeObject* g_input_mgr_obj = nullptr;
 
 static std::mutex g_prefs_map_mu;
@@ -1464,7 +1466,7 @@ static jfloat dispatch_float_method(FakeObject* self, MethodKey* mk, const JniCa
         auto it = self->float_fields.find("value");
         return it != self->float_fields.end() ? static_cast<jfloat>(it->second) : 0.0f;
     }
-    if (mk->name == "getRefreshRate") return 120.0f;
+    if (mk->name == "getRefreshRate") return g_display_refresh_hz.load();
     if (self && self->class_name == "android/view/MotionEvent") {
         const std::string& m = mk->name;
         if (m == "getX" || m == "getRawX") return static_cast<jfloat>(self->float_fields["x"]);
@@ -3377,6 +3379,40 @@ static void unity_main_loop() {
         }
 
         jboolean keep_going = fn_render(&g_jni_env, g_unity_player_obj);
+
+        // Phase-accumulating high-precision frame pacer for numeric FPS caps below
+        // the display's max refresh rate (e.g. 90Hz on a 120Hz MatePad Edge, or 30/60Hz).
+        // Android libunity.so snaps targetFrameRate to integer divisors of refreshRate
+        // (ignoring 90Hz on 120Hz) and caps -1 to 30fps; pacing here handles all tiers cleanly.
+        {
+            static auto s_pace_next = std::chrono::steady_clock::now();
+            static int32_t s_last_pace_cap = -1;
+            int32_t cap = g_fps_cap_target.load();
+            int32_t disp_hz = static_cast<int32_t>(g_display_refresh_hz.load() + 0.5f);
+            if (disp_hz < 30) disp_hz = 120;
+            if (cap > 0 && cap < disp_hz) {
+                int64_t period_ns = 1000000000LL / cap;
+                // For exact hardware divisors (e.g. 60Hz on 60/120Hz LTPO FIFO), leave 150us
+                // headroom so FIFO VSync owns the exact edge without ever missing and halving.
+                if (disp_hz % cap == 0 && period_ns > 500000LL) {
+                    period_ns -= 150000LL;
+                }
+                auto period = std::chrono::nanoseconds(period_ns);
+                auto now = std::chrono::steady_clock::now();
+                if (cap != s_last_pace_cap || now > s_pace_next + period * 2) {
+                    s_last_pace_cap = cap;
+                    s_pace_next = now + period;
+                } else {
+                    if (s_pace_next > now) {
+                        std::this_thread::sleep_until(s_pace_next);
+                    }
+                    s_pace_next += period;
+                }
+            } else {
+                s_last_pace_cap = -1;
+            }
+        }
+
         uint64_t f = g_frame_count.fetch_add(1) + 1;
         {
             static auto s_fps_tp = std::chrono::steady_clock::now();
@@ -3535,9 +3571,25 @@ void set_overlay_open(bool open) {
     }
 }
 
+void set_display_refresh_rate(float hz) {
+    float clamped = (hz >= 30.0f && hz <= 240.0f) ? hz : 120.0f;
+    g_display_refresh_hz.store(clamped);
+    int32_t tick_hz = static_cast<int32_t>(clamped + 0.5f);
+    if (tick_hz < 60) tick_hz = 60;
+    g_target_frame_us.store(1000000 / tick_hz);
+    JLOGI("set_display_refresh_rate(%.1f Hz) -> Choreographer tick=%dus", clamped, 1000000 / tick_hz);
+}
+
 void set_fps_cap(int32_t fps) {
-    int32_t clamped = (fps < 90) ? 60 : 120;
-    g_target_frame_us.store(1000000 / clamped);
+    int32_t norm = (fps <= 0) ? -1 : ((fps < 30) ? 30 : ((fps > 240) ? 240 : fps));
+    g_fps_cap_target.store(norm);
+    // Keep Choreographer ticking at the device's display refresh rate (never slower than 60Hz)
+    // so it never double-paces against Vulkan FIFO VSync and halves 60Hz to 30 FPS on LTPO.
+    int32_t tick_hz = static_cast<int32_t>(g_display_refresh_hz.load() + 0.5f);
+    if (tick_hz < 60) tick_hz = 60;
+    g_target_frame_us.store(1000000 / tick_hz);
+    JLOGI("set_fps_cap(%d) -> target=%d, Choreographer tick=%dus (display=%.1fHz)",
+          fps, norm, 1000000 / tick_hz, g_display_refresh_hz.load());
 }
 
 void set_cursor_visible_cb(void (*cb)(bool visible)) {
